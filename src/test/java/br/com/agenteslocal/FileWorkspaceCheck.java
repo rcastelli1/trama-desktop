@@ -15,6 +15,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuButton;
+import javafx.scene.control.ScrollBar;
 import javafx.scene.control.TextArea;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
@@ -35,6 +36,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class FileWorkspaceCheck {
+    private static final String TRACKED_TAIL = "end of comparison line";
+    private static final String TRACKED_CONTEXT = "// " + "x".repeat(1_400) + " " + TRACKED_TAIL + "\n";
     private static final String SAMPLE = "export function total() { return 42; }\n"
             + "// line\n".repeat(1_050) + "// " + "x".repeat(1_400) + " end of file";
 
@@ -42,11 +45,11 @@ public final class FileWorkspaceCheck {
         Path home = Path.of(System.getenv("AGENTES_LOCAL_HOME"));
         Files.createDirectories(home);
         git(home, "init", "--quiet");
-        Files.writeString(home.resolve("tracked.ts"), "const tracked = 0;\n");
+        Files.writeString(home.resolve("tracked.ts"), "const tracked = 0;\n" + TRACKED_CONTEXT);
         git(home, "add", "tracked.ts");
         git(home, "-c", "user.name=Maestro Test", "-c", "user.email=maestro@example.test",
                 "commit", "--quiet", "-m", "Initial file");
-        Files.writeString(home.resolve("tracked.ts"), "const tracked = 1;\n");
+        Files.writeString(home.resolve("tracked.ts"), "const tracked = 1;\n" + TRACKED_CONTEXT);
         Files.writeString(home.resolve("staged.ts"), "const staged = 2;\n");
         git(home, "add", "staged.ts");
         Files.writeString(home.resolve("sample.ts"), SAMPLE);
@@ -105,14 +108,30 @@ public final class FileWorkspaceCheck {
         layout(app.root);
         openChange(app.root, "tracked.ts");
         require(app.root.lookup(".files-diff-list") != null, "tracked changes still open for comparison");
+        checkDiffScroll(app.root, 2);
+        findButton(app.root, "Unificado").fire();
+        layout(app.root);
+        checkDiffScroll(app.root, 1);
+        findButton(app.root, "Lado a lado").fire();
+        layout(app.root);
         findButton(app.root, "Editar arquivo").fire();
         layout(app.root);
         CodeArea diffEditor = editor(app.root);
-        require(diffEditor.getText().equals("const tracked = 1;\n")
+        require(diffEditor.getText().equals("const tracked = 1;\n" + TRACKED_CONTEXT)
                 && app.root.lookup(".files-diff-previous .files-diff-list") != null,
                 "the current file opens for editing beside its previous version");
+        checkDiffScroll(app.root, 1);
+        ScrollBar editorScroll = (ScrollBar) app.root.lookup(".files-diff-editor .files-code-pane .scroll-bar:horizontal");
+        require(editorScroll != null && editorScroll.isVisible(), "the editable column has its own horizontal scrollbar");
+        editorScroll.setValue(editorScroll.getMax());
+        layout(app.root);
+        int tail = diffEditor.getText().indexOf(TRACKED_TAIL);
+        var tailBounds = diffEditor.getCharacterBoundsOnScreen(tail, tail + TRACKED_TAIL.length()).orElseThrow();
+        var editorBounds = diffEditor.localToScreen(diffEditor.getLayoutBounds());
+        require(tailBounds.getMinX() >= editorBounds.getMinX() && tailBounds.getMaxX() <= editorBounds.getMaxX() + 2,
+                "the editable column can also display the end of the long line");
         diffEditor.replaceText("const tracked = 3;\n");
-        require(Files.readString(home.resolve("tracked.ts")).equals("const tracked = 1;\n"),
+        require(Files.readString(home.resolve("tracked.ts")).equals("const tracked = 1;\n" + TRACKED_CONTEXT),
                 "editing the current side keeps the draft in memory until saved");
         findButton(app.root, "Voltar à comparação").fire();
         layout(app.root);
@@ -223,7 +242,7 @@ public final class FileWorkspaceCheck {
                 layout(app.root);
                 require(findButton(app.root, "Unificado").getStyleClass().contains("selected"),
                         "the optional diff for a new file opens in one column");
-                require(app.root.lookupAll(".files-code-token").stream().anyMatch(node -> node instanceof Text text
+                require(app.root.lookup(".files-diff-list").lookupAll(".files-code-token").stream().anyMatch(node -> node instanceof Text text
                         && text.getFont().getFamily().equals(selected.getText())), "diff uses the same font");
                 Button adjust = findButton(app.root, "Pedir ajuste");
                 require(adjust != null, "the diff offers a file adjustment");
@@ -243,6 +262,24 @@ public final class FileWorkspaceCheck {
     private static void layout(BorderPane root) {
         root.applyCss();
         root.layout();
+    }
+
+    private static void checkDiffScroll(BorderPane root, int columns) {
+        ScrollBar horizontal = (ScrollBar) root.lookup(".files-diff-horizontal");
+        require(horizontal != null && horizontal.isVisible() && horizontal.getMax() > 2_000,
+                "long lines have a horizontal scrollbar that extends past the old preview limit");
+        var lines = root.lookup(".files-diff-list").lookupAll(".files-code-token").stream()
+                .map(Text.class::cast).filter(text -> text.getText().endsWith(TRACKED_TAIL)).toList();
+        require(lines.size() == columns, "each visible comparison column includes the full line");
+        horizontal.setValue(horizontal.getMax());
+        layout(root);
+        for (Text text : lines) {
+            Node code = text.getParent().getParent().getParent();
+            double end = text.localToScene(text.getLayoutBounds()).getMaxX();
+            var viewport = code.localToScene(code.getLayoutBounds());
+            require(end > viewport.getMinX() && end <= viewport.getMaxX() + 1,
+                    "the end of a long line is visible at the right edge of the scrollbar");
+        }
     }
 
     private static void openChange(BorderPane root, String path) {

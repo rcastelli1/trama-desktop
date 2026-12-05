@@ -14,8 +14,11 @@ import br.com.agenteslocal.model.WorkspaceData.Project;
 import br.com.agenteslocal.window.UiIcons;
 import javafx.collections.FXCollections;
 import javafx.beans.binding.Bindings;
+import javafx.beans.binding.DoubleBinding;
+import javafx.beans.binding.NumberBinding;
 import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -25,6 +28,7 @@ import javafx.scene.control.MenuButton;
 import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.OverrunStyle;
+import javafx.scene.control.ScrollBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextArea;
@@ -36,6 +40,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.control.TitledPane;
 import javafx.scene.control.CheckBox;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -46,6 +51,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Text;
+import javafx.scene.text.TextFlow;
 import br.com.agenteslocal.terminal.TerminalSession;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +74,9 @@ abstract class FilesScreen extends TerminalsScreen {
     private static final double DEFAULT_EXPLORER_WIDTH = 382;
     private static final double MIN_EXPLORER_WIDTH = 175;
     private static final double MAX_EXPLORER_WIDTH = 620;
+    private static final double DIFF_LINE_NUMBER_WIDTH = 36;
+    private static final double DIFF_LIST_SCROLLBAR_SPACE = 20;
+    private static final int DIFF_SYNTAX_LIMIT = 1_000;
     private final ProjectFileEditor projectFileEditor = new ProjectFileEditor();
     private final Map<String, ProjectFileEditor.Document> fileDocuments = new HashMap<>();
     private String fileViewMode = "Código";
@@ -993,11 +1002,12 @@ abstract class FilesScreen extends TerminalsScreen {
         update.run();
 
         List<DiffParser.Line> oldLines = diff.lines().stream().filter(row -> row.oldNumber() > 0).toList();
-        ListView<DiffParser.Line> previous = fileSingleDiffList(oldLines, true, null);
+        ScrollBar previousScroll = new ScrollBar();
+        ListView<DiffParser.Line> previous = fileSingleDiffList(oldLines, true, null, previousScroll);
         previous.setPlaceholder(label("Versão anterior sem prévia textual.", "files-editor-empty"));
-        previous.setStyle(EditorFonts.style(data.fileEditorFont));
-        fileDiffSurface = previous;
-        BorderPane before = fileDiffEditColumn("Versão anterior", previous);
+        fileDiffSurface = fileScrollableDiff(previous, oldLines, previousScroll, 1, 1);
+        fileDiffSurface.setStyle(EditorFonts.style(data.fileEditorFont));
+        BorderPane before = fileDiffEditColumn("Versão anterior", fileDiffSurface);
         before.getStyleClass().add("files-diff-previous");
         BorderPane current = fileDiffEditColumn("Arquivo atual", editor);
         SplitPane columns = new SplitPane(before, current);
@@ -1044,46 +1054,49 @@ abstract class FilesScreen extends TerminalsScreen {
         selectChat(project, chat);
     }
 
-    private ListView<?> fileDiffList(DiffParser.Result diff, IntConsumer editLine) {
+    private Region fileDiffList(DiffParser.Result diff, IntConsumer editLine) {
+        ScrollBar horizontal = new ScrollBar();
         if (fileDiffMode.equals("Lado a lado")) {
             ListView<DiffParser.SideLine> list = new ListView<>(FXCollections.observableArrayList(diffParser.sideBySide(diff.lines())));
             list.getStyleClass().add("files-diff-list");
             list.setFixedCellSize(23);
+            NumberBinding columnWidth = fileDiffColumnWidth(list, 2);
             list.setCellFactory(view -> new ListCell<>() {
                 @Override protected void updateItem(DiffParser.SideLine item, boolean empty) {
                     super.updateItem(item, empty);
                     setText(null);
                     if (empty || item == null) setGraphic(null);
                     else {
-                        HBox left = fileDiffHalf(item.left(), false);
-                        HBox right = fileDiffHalf(item.right(), false);
+                        HBox left = fileDiffHalf(item.left(), false, horizontal);
+                        HBox right = fileDiffHalf(item.right(), false, horizontal);
                         left.getStyleClass().add("files-diff-left");
-                        left.prefWidthProperty().bind(list.widthProperty().subtract(20).divide(2));
-                        right.prefWidthProperty().bind(list.widthProperty().subtract(20).divide(2));
-                        left.maxWidthProperty().bind(left.prefWidthProperty());
-                        right.maxWidthProperty().bind(right.prefWidthProperty());
+                        left.prefWidthProperty().bind(columnWidth);
+                        right.prefWidthProperty().bind(columnWidth);
                         fileDiffEditOnDoubleClick(right, item.right(), editLine);
                         setGraphic(row(0, left, right));
                     }
                     getStyleClass().removeAll("files-row-add", "files-row-remove", "files-row-hunk");
                 }
             });
-            return list;
+            return fileScrollableDiff(list, diff.lines(), horizontal, 2, 2);
         }
-        return fileSingleDiffList(diff.lines(), false, editLine);
+        var list = fileSingleDiffList(diff.lines(), false, editLine, horizontal);
+        return fileScrollableDiff(list, diff.lines(), horizontal, 1, 2);
     }
 
     private ListView<DiffParser.Line> fileSingleDiffList(List<DiffParser.Line> lines, boolean previousVersion,
-                                                         IntConsumer editLine) {
+                                                         IntConsumer editLine, ScrollBar horizontal) {
         ListView<DiffParser.Line> list = new ListView<>(FXCollections.observableArrayList(lines));
         list.getStyleClass().add("files-diff-list");
         list.setFixedCellSize(23);
+        NumberBinding columnWidth = fileDiffColumnWidth(list, 1);
         list.setCellFactory(view -> new ListCell<>() {
             @Override protected void updateItem(DiffParser.Line item, boolean empty) {
                 super.updateItem(item, empty);
                 getStyleClass().removeAll("files-row-add", "files-row-remove", "files-row-hunk", "files-row-section");
                 if (empty || item == null) { setGraphic(null); setTooltip(null); return; }
-                HBox line = fileDiffHalf(item, previousVersion);
+                HBox line = fileDiffHalf(item, previousVersion, horizontal);
+                line.prefWidthProperty().bind(columnWidth);
                 fileDiffEditOnDoubleClick(line, item, editLine);
                 setGraphic(line);
                 if (item.kind() == '+') getStyleClass().add("files-row-add");
@@ -1096,6 +1109,57 @@ abstract class FilesScreen extends TerminalsScreen {
         return list;
     }
 
+    private NumberBinding fileDiffColumnWidth(ListView<?> list, int columns) {
+        return Bindings.max(0, list.widthProperty().subtract(DIFF_LIST_SCROLLBAR_SPACE).divide(columns));
+    }
+
+    private Region fileScrollableDiff(ListView<?> list, List<DiffParser.Line> lines, ScrollBar horizontal,
+                                      int columns, int lineNumbers) {
+        // Match the rendered font even before a long line enters the virtualized list viewport.
+        Text measurement = new Text();
+        measurement.getStyleClass().add("files-code-token");
+        HBox probe = new HBox(measurement);
+        probe.getStyleClass().add("files-code");
+        probe.setManaged(false);
+        probe.setVisible(false);
+        DoubleBinding longestLine = Bindings.createDoubleBinding(() -> {
+            double width = 0;
+            for (DiffParser.Line line : lines) {
+                measurement.setText(line.text());
+                width = Math.max(width, measurement.getLayoutBounds().getWidth());
+            }
+            return Math.ceil(width) + probe.getInsets().getLeft() + probe.getInsets().getRight();
+        }, measurement.fontProperty(), probe.insetsProperty());
+        NumberBinding viewport = Bindings.max(0, fileDiffColumnWidth(list, columns)
+                .subtract(lineNumbers * DIFF_LINE_NUMBER_WIDTH + (columns - 1)));
+        horizontal.setAccessibleText("Rolagem horizontal do comparador");
+        horizontal.getStyleClass().add("files-diff-horizontal");
+        horizontal.setUnitIncrement(32);
+        horizontal.maxProperty().bind(Bindings.max(0, longestLine.subtract(viewport)));
+        horizontal.blockIncrementProperty().bind(viewport.multiply(0.9));
+        horizontal.visibleAmountProperty().bind(horizontal.maxProperty().multiply(viewport)
+                .divide(Bindings.max(1, longestLine)));
+        horizontal.visibleProperty().bind(horizontal.maxProperty().greaterThan(0));
+        horizontal.managedProperty().bind(horizontal.visibleProperty());
+        horizontal.maxProperty().addListener((ignored, before, after) -> {
+            if (horizontal.getValue() > after.doubleValue()) horizontal.setValue(after.doubleValue());
+        });
+        list.addEventFilter(ScrollEvent.SCROLL, event -> {
+            double delta = event.getDeltaX();
+            if (event.isShiftDown() && delta == 0) delta = event.getDeltaY();
+            if (horizontal.isVisible() && delta != 0
+                    && (event.isShiftDown() || Math.abs(delta) > Math.abs(event.getDeltaY()))) {
+                horizontal.setValue(Math.clamp(horizontal.getValue() - delta, 0, horizontal.getMax()));
+                event.consume();
+            }
+        });
+        list.setMinSize(0, 0);
+        VBox.setVgrow(list, Priority.ALWAYS);
+        VBox surface = new VBox(list, horizontal, probe);
+        surface.setMinSize(0, 0);
+        return surface;
+    }
+
     private void fileDiffEditOnDoubleClick(Node row, DiffParser.Line line, IntConsumer editLine) {
         if (editLine == null || line == null || line.newNumber() == 0 || line.kind() == 'm') return;
         row.setOnMouseClicked(event -> {
@@ -1106,37 +1170,43 @@ abstract class FilesScreen extends TerminalsScreen {
         });
     }
 
-    private HBox fileDiffHalf(DiffParser.Line line, boolean previousVersion) {
+    private HBox fileDiffHalf(DiffParser.Line line, boolean previousVersion, ScrollBar horizontal) {
         String text = line == null ? "" : line.text();
         Label oldNumber = label(line == null || line.oldNumber() == 0 ? "" : Integer.toString(line.oldNumber()), "files-line-number");
         Label newNumber = label(line == null || line.newNumber() == 0 ? "" : Integer.toString(line.newNumber()), "files-line-number");
         oldNumber.setWrapText(false);
         newNumber.setWrapText(false);
-        String visibleText = text.length() > 360 ? text.substring(0, 360) + "…" : text;
         HBox code = new HBox();
         code.getStyleClass().add("files-code");
         code.setAlignment(Pos.CENTER_LEFT);
-        if (line != null && (line.kind() == 'h' || line.kind() == 's' || line.kind() == 'm')) {
-            Text plain = new Text(visibleText);
+        TextFlow tokens = new TextFlow();
+        if (text.length() > DIFF_SYNTAX_LIMIT
+                || (line != null && (line.kind() == 'h' || line.kind() == 's' || line.kind() == 'm'))) {
+            Text plain = new Text(text);
             plain.getStyleClass().addAll("files-code-token", "code-plain");
-            code.getChildren().add(plain);
+            tokens.getChildren().add(plain);
         } else {
-            for (CodeHighlighting.Segment segment : CodeHighlighting.segments(visibleText)) {
+            for (CodeHighlighting.Segment segment : CodeHighlighting.segments(text)) {
                 Text token = new Text(segment.text());
                 token.getStyleClass().addAll("files-code-token", segment.style().isEmpty() ? "code-plain" : segment.style());
-                code.getChildren().add(token);
+                tokens.getChildren().add(token);
             }
         }
+        Group scrollingCode = new Group(tokens);
+        scrollingCode.translateXProperty().bind(horizontal.valueProperty().negate());
+        code.getChildren().add(scrollingCode);
         Rectangle clip = new Rectangle();
         clip.widthProperty().bind(code.widthProperty());
         clip.heightProperty().bind(code.heightProperty());
         code.setClip(clip);
         code.setMinWidth(0);
+        code.setPrefWidth(0);
         code.setMaxWidth(Double.MAX_VALUE);
         HBox half = previousVersion ? row(0, oldNumber, code) : row(0, oldNumber, newNumber, code);
         HBox.setHgrow(code, Priority.ALWAYS);
         HBox.setHgrow(half, Priority.ALWAYS);
         half.setMinWidth(0);
+        half.maxWidthProperty().bind(half.prefWidthProperty());
         if (line != null && line.kind() == '+') half.getStyleClass().add("files-row-add");
         if (line != null && line.kind() == '-') half.getStyleClass().add("files-row-remove");
         if (line != null && line.kind() == 'h') half.getStyleClass().add("files-row-hunk");
