@@ -75,7 +75,7 @@ Para ditar mensagens, é preciso autorizar o microfone. No Windows, a função u
    ```
 
 4. No Maestro, crie um projeto e selecione a pasta em que os agentes trabalharão. Em **Modelos**, confira a conexão do Codex. Se o executável não for encontrado, use **Localizar Codex CLI**.
-5. Crie ou edite seus agentes, escolha os modelos e comece uma conversa individual ou em grupo.
+5. O projeto começa sem agentes. Em **Agentes**, use **Novo agente** ou **Importar** para montar sua equipe. Para falar diretamente com o Codex, crie um **Novo chat Codex**.
 
 Para gerar uma versão Windows com executável, configure `JAVA_HOME` e execute `.\package.cmd`. O programa será criado em `target/dist/Maestro-*/Maestro/Maestro.exe`. Mantenha toda a pasta `Maestro` junto ao executável. O script também atualiza um atalho existente na Área de Trabalho quando ele aponta para uma distribuição anterior criada pelo próprio projeto.
 

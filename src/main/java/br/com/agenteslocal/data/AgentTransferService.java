@@ -1,5 +1,6 @@
 package br.com.agenteslocal.data;
 
+import br.com.agenteslocal.codex.CodexSpeed;
 import br.com.agenteslocal.model.AgentAnimations;
 import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.Project;
@@ -127,6 +128,8 @@ public final class AgentTransferService {
         item.addProperty("visualId", agent.visualId);
         item.addProperty("model", agent.model);
         item.addProperty("reasoningEffort", agent.reasoningEffort);
+        if (agent.codexSpeed != null && agent.codexSpeed != CodexSpeed.CODEX_DEFAULT)
+            item.addProperty("serviceTier", agent.codexSpeed.serviceTier());
         item.addProperty("canEditFiles", agent.canEditFiles);
         item.addProperty("canUseKnowledge", agent.canUseKnowledge);
         AgentAnimations animations = agent.animations == null ? new AgentAnimations() : agent.animations;
@@ -154,6 +157,7 @@ public final class AgentTransferService {
         if (agent.model.isBlank()) agent.model = "Padrão do Codex";
         agent.reasoningEffort = string(item, "reasoningEffort", "Padrão", 80).trim();
         if (agent.reasoningEffort.isBlank()) agent.reasoningEffort = "Padrão";
+        agent.codexSpeed = CodexSpeed.fromServiceTier(string(item, "serviceTier", "", 30).trim());
         agent.color = hex(item, "color", "#6c9ed6");
         agent.eyeColor = hex(item, "eyeColor", "#14171b");
         agent.visualId = string(item, "visualId", "orbe", 30);

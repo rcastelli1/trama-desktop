@@ -1,6 +1,7 @@
 package br.com.agenteslocal;
 
 import br.com.agenteslocal.character.AgentCharacterView;
+import br.com.agenteslocal.codex.CodexSpeed;
 import br.com.agenteslocal.data.AgentTransferService;
 import br.com.agenteslocal.model.AgentAnimations;
 import br.com.agenteslocal.model.WorkspaceData.Agent;
@@ -22,6 +23,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -37,11 +39,19 @@ abstract class AgentsScreen extends ChatExecution {
     Node agents() {
         Project project = project();
         VBox page = page();
-        page.getChildren().add(row(16,
-                heading("Agentes", project.agents.size() + " agentes neste projeto. Cada um tem sua função e modo de acesso."),
-                grow(), button("+ Novo agente", "primary-button", () -> editAgent(null))));
-        page.getChildren().add(row(8, grow(),
-                button("Importar", "outline-button", this::importAgents),
+        int count = project.agents.size();
+        String summary = switch (count) {
+            case 0 -> "Nenhum agente neste projeto.";
+            case 1 -> "1 agente neste projeto.";
+            default -> count + " agentes neste projeto.";
+        };
+        Button importButton = button("Importar", "outline-button", this::importAgents);
+        HBox header = row(16, heading("Agentes", summary), grow());
+        if (count == 0) header.getChildren().add(importButton);
+        header.getChildren().add(button("+ Novo agente", "primary-button", () -> editAgent(null)));
+        page.getChildren().add(header);
+        if (count == 0) return scroll(page);
+        page.getChildren().add(row(8, grow(), importButton,
                 button("Exportar todos", "outline-button", () -> exportAgents(project.agents, null))));
 
         HBox filters = row(8);
@@ -169,6 +179,9 @@ abstract class AgentsScreen extends ChatExecution {
         TextArea instructions = area(existing == null ? "" : existing.instructions,
                 "Instruções que serão enviadas ao Codex", 5);
         TextField model = field(existing == null ? "" : existing.model, "Padrão do Codex");
+        ComboBox<CodexSpeed> speed = codexSpeedPicker(existing == null ? CodexSpeed.CODEX_DEFAULT : existing.codexSpeed);
+        Label speedLabel = label("Velocidade", "field-label");
+        speedLabel.setLabelFor(speed);
         CheckBox writes = new CheckBox("Pode editar arquivos após minha aprovação");
         writes.setSelected(existing != null && existing.canEditFiles);
         CheckBox defaultAgent = new CheckBox("Agente padrão para mensagens sem @ no chat em grupo");
@@ -270,6 +283,7 @@ abstract class AgentsScreen extends ChatExecution {
                 label("Função", "field-label"), role,
                 label("Instruções", "field-label"), instructions,
                 label("Modelo (opcional)", "field-label"), model,
+                speedLabel, speed,
                 label("Cor do agente", "field-label"), colorRow, colorError,
                 label("Cor dos olhos", "field-label"), eyeRow, eyeError,
                 label("Visual do agente", "field-label"), visuals,
@@ -310,7 +324,7 @@ abstract class AgentsScreen extends ChatExecution {
                         show("agents");
                     }
                 } else if (result.getButtonData() == ButtonBar.ButtonData.OK_DONE) {
-                    saveAgent(existing, name, role, instructions, model, colorHex, eyeHex, writes,
+                    saveAgent(existing, name, role, instructions, model, speed.getValue(), colorHex, eyeHex, writes,
                             defaultAgent, visualGroup,
                             floatMotion, blink, pulse, wave, sneeze, sleep, read, computer);
                 }
@@ -318,12 +332,21 @@ abstract class AgentsScreen extends ChatExecution {
         } else {
             dialog.showAndWait().ifPresent(result -> {
                 if (result.getButtonData() == ButtonBar.ButtonData.OK_DONE) {
-                    saveAgent(new Agent(), name, role, instructions, model, colorHex, eyeHex, writes,
+                    saveAgent(new Agent(), name, role, instructions, model, speed.getValue(), colorHex, eyeHex, writes,
                             defaultAgent, visualGroup,
                             floatMotion, blink, pulse, wave, sneeze, sleep, read, computer);
                 }
             });
         }
+    }
+
+    ComboBox<CodexSpeed> codexSpeedPicker(CodexSpeed selected) {
+        ComboBox<CodexSpeed> speed = new ComboBox<>();
+        speed.getStyleClass().add("model-select");
+        speed.getItems().setAll(CodexSpeed.values());
+        speed.setValue(selected);
+        speed.setTooltip(new Tooltip(CodexSpeed.FAST_HINT));
+        return speed;
     }
 
     CheckBox animationChoice(String text, boolean selected) {
@@ -385,7 +408,7 @@ abstract class AgentsScreen extends ChatExecution {
     }
 
     void saveAgent(Agent agent, TextField name, TextField role, TextArea instructions,
-                           TextField model, TextField colorHex, TextField eyeHex, CheckBox writes,
+                           TextField model, CodexSpeed speed, TextField colorHex, TextField eyeHex, CheckBox writes,
                            CheckBox defaultAgent,
                            ToggleGroup visualGroup, CheckBox floatMotion, CheckBox blink, CheckBox pulse,
                            CheckBox wave, CheckBox sneeze, CheckBox sleep, CheckBox read,
@@ -402,6 +425,7 @@ abstract class AgentsScreen extends ChatExecution {
         agent.role = role.getText().trim();
         agent.instructions = instructions.getText().trim();
         agent.model = model.getText().isBlank() ? "Padrão do Codex" : model.getText().trim();
+        agent.codexSpeed = speed;
         agent.color = hexColor(colorHex.getText());
         agent.eyeColor = hexColor(eyeHex.getText());
         agent.visualId = visualGroup.getSelectedToggle() == null ? "orbe"

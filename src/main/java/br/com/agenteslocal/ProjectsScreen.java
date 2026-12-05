@@ -61,6 +61,7 @@ abstract class ProjectsScreen extends AgentManagerShell {
                 card.getChildren().addAll(label(project.name, "card-title"),
                         label(project.description.isBlank() ? "Sem descrição" : project.description, "muted"),
                         label(project.folder.isBlank() ? "Pasta ainda não vinculada" : project.folder, "tiny-muted"),
+                        conversationActivity(project, null, false),
                         growV(), row(8, badge(project.agents.size() + " agentes"),
                                 badge(project.tasks.size() + " tarefas"), grow(),
                                 button("Excluir", "danger-button", () -> deleteProject(project)),

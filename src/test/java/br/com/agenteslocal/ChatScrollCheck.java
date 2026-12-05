@@ -2,12 +2,16 @@ package br.com.agenteslocal;
 
 import br.com.agenteslocal.codex.CodexQueueQuota;
 import br.com.agenteslocal.model.WorkspaceData;
+import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.ChatMessage;
+import br.com.agenteslocal.model.WorkspaceData.ChatThread;
 import br.com.agenteslocal.model.WorkspaceData.Project;
 import br.com.agenteslocal.model.WorkspaceData.Task;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
@@ -39,6 +43,8 @@ public final class ChatScrollCheck {
         app.data = new WorkspaceData();
         app.usageLoading = true;
         Project project = Project.create("Chat de teste", "", "");
+        project.agents.add(Agent.template("Agente de teste", "", "", "#6c9ed6", false));
+        project.normalize();
         app.data.projects.add(project);
         app.data.activeProjectId = project.id;
         var chat = project.activeChat();
@@ -140,12 +146,74 @@ public final class ChatScrollCheck {
                 var agent = project.agents.getFirst();
                 chat.messages.add(ChatMessage.of("agent", agent.id, agent.name, "Resposta final do agente"));
                 app.refreshVisibleChat();
-                afterLayout(stage.getScene(), () -> finish(stage, finished, failure, app.chatHistory.isAtEnd()
-                        ? new AssertionError("An incoming reply moved the reader down") : null));
+                afterLayout(stage.getScene(), () -> {
+                    try {
+                        if (app.chatHistory.isAtEnd())
+                            throw new AssertionError("An incoming reply moved the reader down");
+                        checkChatQueues(stage, finished, failure, app, project);
+                    } catch (Throwable error) {
+                        finish(stage, finished, failure, error);
+                    }
+                });
             } catch (Throwable error) {
                 finish(stage, finished, failure, error);
             }
         });
+    }
+
+    private static void checkChatQueues(Stage stage, CountDownLatch finished, AtomicReference<Throwable> failure,
+                                        AgentManagerApp app, Project project) {
+        ChatThread group = project.activeChat();
+        ChatThread codex = new ChatThread();
+        codex.codexChat = true;
+        project.chats.add(codex);
+        ChatThread empty = new ChatThread();
+        project.chats.add(empty);
+        for (int index = 1; index <= 5; index++) {
+            Task task = new Task();
+            task.title = "Fila do grupo " + index;
+            task.chatId = group.id;
+            task.agentId = project.agents.getFirst().id;
+            project.tasks.add(task);
+        }
+        Task other = new Task();
+        other.title = "Fila do Codex";
+        other.chatId = codex.id;
+        other.agentId = ChatThread.CODEX_ID;
+        project.tasks.add(other);
+        app.data.codexQueueQuota.holdAfterFailure(System.currentTimeMillis(), 0);
+        project.activeChatId = codex.id;
+        app.show("chat");
+        assertQueue(app, "Fila do Codex", 1);
+        project.activeChatId = empty.id;
+        app.show("chat");
+        if (app.root.lookup(".chat-queue") != null || app.root.lookup(".chat-quota-notice") != null)
+            throw new AssertionError("A fila ficou aberta em uma conversa vazia");
+        project.activeChatId = group.id;
+        app.show("chat");
+        assertQueue(app, "Fila do grupo", 5);
+        ScrollPane queue = (ScrollPane) app.root.lookup(".chat-queue .main-scroll");
+        queue.setVvalue(0.7);
+        app.refreshVisibleChat();
+        afterLayout(stage.getScene(), () -> {
+            try {
+                assertQueue(app, "Fila do grupo", 5);
+                ScrollPane refreshed = (ScrollPane) app.root.lookup(".chat-queue .main-scroll");
+                if (Math.abs(refreshed.getVvalue() - 0.7) > 0.02)
+                    throw new AssertionError("A atualização reiniciou a rolagem da fila");
+                finish(stage, finished, failure, null);
+            } catch (Throwable error) {
+                finish(stage, finished, failure, error);
+            }
+        });
+    }
+
+    private static void assertQueue(AgentManagerApp app, String prefix, int count) {
+        app.root.applyCss();
+        app.root.layout();
+        var previews = app.root.lookupAll(".chat-queue-text");
+        if (previews.size() != count || previews.stream().anyMatch(node -> !((Label) node).getText().startsWith(prefix)))
+            throw new AssertionError("A fila incluiu mensagens de outra conversa");
     }
 
     private static void afterLayout(Scene scene, Runnable check) {

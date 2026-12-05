@@ -18,6 +18,7 @@ $checks = @(
     'br.com.agenteslocal.mobile.ScheduledMessageCheck',
     'br.com.agenteslocal.mobile.FirebaseRemoteSettingsCheck',
     'br.com.agenteslocal.data.AgentTransferCheck',
+    'br.com.agenteslocal.data.LegacySampleAgentsCheck',
     'br.com.agenteslocal.data.ProjectDeletionCheck',
     'br.com.agenteslocal.board.BoardCheck',
     'br.com.agenteslocal.board.BoardReminderCheck',

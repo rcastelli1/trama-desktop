@@ -1,13 +1,16 @@
 package br.com.agenteslocal.model;
 
 import br.com.agenteslocal.codex.CodexQueueQuota;
+import br.com.agenteslocal.codex.CodexSpeed;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public final class WorkspaceData {
@@ -21,6 +24,7 @@ public final class WorkspaceData {
     public boolean fileAutoSave = false;
     public String fileEditorFont = "";
     public double fileExplorerWidth = 382;
+    public boolean legacySampleAgentsRemoved;
 
     public void normalize() {
         if (codexQueueQuota == null) codexQueueQuota = new CodexQueueQuota();
@@ -150,6 +154,7 @@ public final class WorkspaceData {
                     agent.visualId = Agent.VISUAL_IDS.get(agentIndex % Agent.VISUAL_IDS.size());
                 if (agent.animations == null) agent.animations = new AgentAnimations();
                 if (agent.reasoningEffort == null || agent.reasoningEffort.isBlank()) agent.reasoningEffort = "Padrão";
+                if (agent.codexSpeed == null) agent.codexSpeed = CodexSpeed.CODEX_DEFAULT;
                 if (agent.chatSessions == null) agent.chatSessions = new HashMap<>();
                 if (agent.sessionId != null && !agent.sessionId.isBlank()) {
                     agent.chatSessions.putIfAbsent(original.id, agent.sessionId);
@@ -212,18 +217,6 @@ public final class WorkspaceData {
             p.name = name.trim();
             p.description = description.trim();
             p.folder = folder.trim();
-            p.agents.add(Agent.template("Planejador", "Organiza objetivos, tarefas e prioridades.",
-                    "Planeje o trabalho em passos claros. Não altere arquivos.", "#6c9ed6", false));
-            p.agents.add(Agent.template("Programador", "Escreve e altera código no projeto.",
-                    "Implemente mudanças no código do projeto com cuidado e explique o que foi feito.", "#76bb8b", true));
-            p.agents.add(Agent.template("Revisor", "Revisa planos e código antes da entrega.",
-                    "Revise o trabalho, aponte problemas concretos e proponha correções. Não altere arquivos.", "#d7a352", false));
-            p.agents.add(Agent.template("Pesquisador", "Investiga o projeto e resume fontes.",
-                    "Pesquise nos arquivos disponíveis e identifique evidências. Não altere arquivos.", "#a88ad2", false));
-            p.agents.add(Agent.template("Redator", "Escreve textos e documentação.",
-                    "Escreva textos claros e documentação útil para o projeto.", "#d486aa", true));
-            p.agents.add(Agent.template("Testador", "Analisa qualidade e falhas.",
-                    "Investigue falhas e relate como reproduzi-las. Não altere arquivos.", "#72c3c5", false));
             p.normalize();
             return p;
         }
@@ -390,17 +383,23 @@ public final class WorkspaceData {
         public boolean codexChat;
         public boolean codexMayReadOtherChats = true;
         public boolean codexCanEditFiles;
+        public String codexModel = "";
+        public CodexSpeed codexSpeed = CodexSpeed.CODEX_DEFAULT;
         public String codexSessionId = "";
         public String createdAt = WorkspaceData.now();
         public List<ChatMessage> messages = new ArrayList<>();
+        public Set<String> unseenCompletionIds = new HashSet<>();
 
         public void normalize() {
             if (id == null || id.isBlank()) id = WorkspaceData.id();
             if (name == null || name.isBlank()) name = "Nova conversa";
             if (privateAgentId == null) privateAgentId = "";
+            if (codexModel == null) codexModel = "";
+            if (codexSpeed == null) codexSpeed = CodexSpeed.CODEX_DEFAULT;
             if (codexSessionId == null) codexSessionId = "";
             if (createdAt == null) createdAt = WorkspaceData.now();
             if (messages == null) messages = new ArrayList<>();
+            if (unseenCompletionIds == null) unseenCompletionIds = new HashSet<>();
         }
 
         public boolean isPrivate() {
@@ -453,6 +452,7 @@ public final class WorkspaceData {
         public AgentAnimations animations = new AgentAnimations();
         public String model = "Padrão do Codex";
         public String reasoningEffort = "Padrão";
+        public CodexSpeed codexSpeed = CodexSpeed.CODEX_DEFAULT;
         public String sessionId = "";
         public Map<String, String> chatSessions = new HashMap<>();
         public boolean canEditFiles = false;
@@ -523,6 +523,10 @@ public final class WorkspaceData {
         public String title = "";
         public String agentId = "";
         public String prompt = "";
+        // Null for older tasks. An empty string records the Codex default at send time.
+        public String codexModel;
+        // Individual chats record this at send time. Agent tasks record it on their first run.
+        public CodexSpeed codexSpeed;
         public String delegatedFromMessageId = "";
         public int delegationDepth = 0;
         public List<String> followupAgentIds = new ArrayList<>();

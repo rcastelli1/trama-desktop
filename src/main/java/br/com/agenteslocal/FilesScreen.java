@@ -26,6 +26,7 @@ import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TreeCell;
@@ -34,6 +35,7 @@ import javafx.scene.control.TreeView;
 import javafx.scene.control.Tooltip;
 import javafx.scene.control.TitledPane;
 import javafx.scene.control.CheckBox;
+import javafx.scene.input.MouseButton;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -59,6 +61,7 @@ import java.nio.file.FileVisitResult;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntConsumer;
 
 /** Project file explorer and Git changes interface. */
 abstract class FilesScreen extends TerminalsScreen {
@@ -355,7 +358,6 @@ abstract class FilesScreen extends TerminalsScreen {
         });
         explorer.getSelectionModel().selectedItemProperty().addListener((obs, old, item) -> {
             if (item != null && item.getValue() != null && Files.isRegularFile(item.getValue())) {
-                fileViewMode = "Código";
                 openFile(folder.relativize(item.getValue()).toString().replace('\\', '/'));
             }
         });
@@ -380,17 +382,17 @@ abstract class FilesScreen extends TerminalsScreen {
         parentLabel.setMaxWidth(74);
         Label marker = label(status, gitBadgeClass(change));
         HBox content = row(8, FileKindIcon.forPath(Path.of(path), false, false), filename, parentLabel, marker);
-        Button button = button("", "files-change-button", () -> {
-            fileViewMode = "Diff";
-            fileDiffMode = "Lado a lado";
-            openFile(path);
-        });
+        Button button = button("", "files-change-button", () -> openFile(path, !isNewFile(change)));
         button.setGraphic(content);
         button.setMaxWidth(Double.MAX_VALUE);
         button.setTooltip(new Tooltip(path));
         if (path.equals(selectedFile.replace('\\', '/'))) button.getStyleClass().add("selected");
         if (status.equals("D")) marker.getStyleClass().add("files-deleted");
         return button;
+    }
+
+    private static boolean isNewFile(GitService.Change change) {
+        return change.untracked() || change.status().indexOf('A') >= 0;
     }
 
     private String gitBadgeClass(GitService.Change change) {
@@ -404,10 +406,16 @@ abstract class FilesScreen extends TerminalsScreen {
 
 
     void openFile(String path) {
+        openFile(path, false);
+    }
+
+    private void openFile(String path, boolean showDiff) {
         if (activeEditor != null) {
             if (data.fileAutoSave && activeEditor.document().dirty()) activeEditor.saveNow();
             activeEditor.cancelPendingSave();
         }
+        fileViewMode = showDiff ? "Diff" : "Código";
+        if (showDiff) fileDiffMode = "Lado a lado";
         selectedFile = path;
         rememberFileFolders(path);
         openFiles.remove(path);
@@ -452,7 +460,10 @@ abstract class FilesScreen extends TerminalsScreen {
         if (activeEditor != null && selectedFile.equals(path)) activeEditor.cancelPendingSave();
         fileDocuments.remove(current.id + ":" + path);
         openFiles.remove(path);
-        if (selectedFile.equals(path)) selectedFile = openFiles.isEmpty() ? "" : openFiles.getLast();
+        if (selectedFile.equals(path)) {
+            selectedFile = openFiles.isEmpty() ? "" : openFiles.getLast();
+            fileViewMode = "Código";
+        }
         show("files");
     }
 
@@ -579,7 +590,7 @@ abstract class FilesScreen extends TerminalsScreen {
         breadcrumb.getStyleClass().add("files-breadcrumb-row");
         Button diffButton = button("Ver alterações", "outline-button files-action", () -> {
             fileViewMode = "Diff";
-            fileDiffMode = "Lado a lado";
+            fileDiffMode = isNewFile(change) ? "Unificado" : "Lado a lado";
             show("files");
         });
         diffButton.setDisable(change == null);
@@ -886,10 +897,22 @@ abstract class FilesScreen extends TerminalsScreen {
         pathLabel.maxWidthProperty().bind(Bindings.min(350, viewer.widthProperty().subtract(24)));
         pathLabel.setTooltip(new Tooltip(selectedFile));
         toolbar.getChildren().add(pathLabel);
-        toolbar.getChildren().add(button("Código", "files-mode-button", () -> {
-            fileViewMode = "Código";
-            show("files");
-        }));
+        boolean editable = !selectedFile.isBlank() && Files.isRegularFile(folder.resolve(selectedFile));
+        Button edit = new Button("Editar arquivo", UiIcons.icon("pencil", 15));
+        edit.getStyleClass().add("files-mode-button");
+        IntConsumer editLine = line -> {
+            if (source || isNewFile(change)) {
+                fileViewMode = "Código";
+                show("files");
+                if (activeEditor != null) activeEditor.goToLine(line);
+            } else {
+                editFileInDiff(project, folder, viewer, toolbar, edit, diff, line);
+            }
+        };
+        if (editable) {
+            edit.setOnAction(event -> editLine.accept(1));
+            toolbar.getChildren().add(edit);
+        }
         if (!source) {
             Label counts = label("+" + diff.added() + "  −" + diff.removed(), "files-diff-count");
             counts.setWrapText(false);
@@ -901,10 +924,10 @@ abstract class FilesScreen extends TerminalsScreen {
         else split.getStyleClass().add("selected");
         toolbar.getChildren().addAll(unified, split);
         if (change != null) {
-            if (!change.untracked() && change.status().indexOf('A') < 0) {
+            if (!isNewFile(change)) {
                 toolbar.getChildren().add(button("Reverter", "outline-button files-action", () -> {
-                    String changedPath = selectedFile.replace('\\', '/');
-                    ProjectFileEditor.Document pending = fileDocuments.get(project.id + ":" + changedPath);
+                    String documentKey = project.id + ":" + selectedFile;
+                    ProjectFileEditor.Document pending = fileDocuments.get(documentKey);
                     if (pending != null && pending.dirty()) {
                         alert("Reverter alteração", "Salve ou feche as alterações não salvas antes de reverter este arquivo.");
                         return;
@@ -912,17 +935,14 @@ abstract class FilesScreen extends TerminalsScreen {
                     if (!confirm("Reverter alteração", "Descartar todas as alterações de " + change.path() + "?")) return;
                     String result = gitService.discard(fileGitRoot, change);
                     if (!result.isBlank()) alert("Git", result);
-                    fileDocuments.remove(project.id + ":" + changedPath);
+                    fileDocuments.remove(documentKey);
                     show("files");
                 }));
             }
-            toolbar.getChildren().add(button("Pedir ajuste", "outline-button files-action", () -> {
-                drafts.put(project.id + ":" + project.activeChat().id,
-                        "@Programador revise e ajuste o arquivo " + change.path() + ": ");
-                show("chat");
-            }));
+            toolbar.getChildren().add(button("Pedir ajuste", "outline-button files-action",
+                    () -> draftFileAdjustment(project, change.path())));
             toolbar.getChildren().add(button(change.staged() ? "Retirar" : "Preparar", "primary-button files-action", () -> {
-                ProjectFileEditor.Document pending = fileDocuments.get(project.id + ":" + selectedFile.replace('\\', '/'));
+                ProjectFileEditor.Document pending = fileDocuments.get(project.id + ":" + selectedFile);
                 if (pending != null && pending.dirty()) {
                     alert("Preparar alteração", "Salve as alterações de " + pending.path() + " antes de preparar ou retirar o arquivo.");
                     return;
@@ -934,7 +954,7 @@ abstract class FilesScreen extends TerminalsScreen {
         }
         top.getChildren().add(toolbar);
         viewer.setTop(top);
-        fileDiffSurface = fileDiffList(diff);
+        fileDiffSurface = fileDiffList(diff, editable ? editLine : null);
         fileDiffSurface.setStyle(EditorFonts.style(data.fileEditorFont));
         viewer.setCenter(fileDiffSurface);
         String extension = selectedFile.contains(".") ? selectedFile.substring(selectedFile.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "Texto";
@@ -945,7 +965,86 @@ abstract class FilesScreen extends TerminalsScreen {
         return viewer;
     }
 
-    ListView<?> fileDiffList(DiffParser.Result diff) {
+    private void editFileInDiff(Project project, Path folder, BorderPane viewer, FlowPane toolbar,
+                                Button edit, DiffParser.Result diff, int line) {
+        fileDocuments.computeIfPresent(project.id + ":" + selectedFile,
+                (key, document) -> document.dirty() ? document : null);
+        ProjectFileEditor.Document document;
+        try {
+            document = fileDocument(project, folder, selectedFile);
+        } catch (IOException error) {
+            alert("Editar arquivo", error.getMessage());
+            return;
+        }
+
+        Button saveButton = new Button("Salvar", UiIcons.icon("save", 15));
+        saveButton.getStyleClass().addAll("primary-button", "files-action");
+        saveButton.setTooltip(new Tooltip("Salvar arquivo (Ctrl+S)"));
+        Runnable update = () -> {
+            saveButton.setDisable(!document.dirty());
+            updateFileTabs();
+        };
+        FileEditorPane editor = new FileEditorPane(document, () -> data.fileAutoSave,
+                message -> alert("Salvar arquivo", message), update, update);
+        editor.setCodeFont(data.fileEditorFont);
+        editor.setMiniMapVisible(false);
+        saveButton.setOnAction(event -> editor.saveNow());
+        activeEditor = editor;
+        update.run();
+
+        List<DiffParser.Line> oldLines = diff.lines().stream().filter(row -> row.oldNumber() > 0).toList();
+        ListView<DiffParser.Line> previous = fileSingleDiffList(oldLines, true, null);
+        previous.setPlaceholder(label("Versão anterior sem prévia textual.", "files-editor-empty"));
+        previous.setStyle(EditorFonts.style(data.fileEditorFont));
+        fileDiffSurface = previous;
+        BorderPane before = fileDiffEditColumn("Versão anterior", previous);
+        before.getStyleClass().add("files-diff-previous");
+        BorderPane current = fileDiffEditColumn("Arquivo atual", editor);
+        SplitPane columns = new SplitPane(before, current);
+        columns.getStyleClass().add("files-diff-editor");
+        columns.setDividerPositions(0.5);
+        viewer.setCenter(columns);
+        viewer.setBottom(editor.statusBar());
+
+        edit.setText("Voltar à comparação");
+        edit.setGraphic(null);
+        edit.setOnAction(event -> show("files"));
+        toolbar.getChildren().add(toolbar.getChildren().indexOf(edit) + 1, saveButton);
+        int previousRow = 0;
+        for (DiffParser.SideLine row : diffParser.sideBySide(diff.lines())) {
+            if (row.right() != null && row.right().newNumber() >= line) break;
+            if (row.left() != null && row.left().oldNumber() > 0) previousRow++;
+        }
+        if (!oldLines.isEmpty()) previous.scrollTo(Math.min(previousRow, oldLines.size() - 1));
+        editor.goToLine(line);
+    }
+
+    private BorderPane fileDiffEditColumn(String title, Region content) {
+        BorderPane column = new BorderPane(content);
+        Label heading = label(title, "files-diff-editor-heading");
+        heading.setWrapText(false);
+        heading.setMaxWidth(Double.MAX_VALUE);
+        column.setTop(heading);
+        column.setMinSize(0, 0);
+        return column;
+    }
+
+    private void draftFileAdjustment(Project project, String path) {
+        ChatThread chat = project.activeChat();
+        boolean hasRecipient = chat.isPrivate() ? project.agent(chat.privateAgentId) != null
+                : project.defaultAgent() != null;
+        if (!chat.isCodex() && !hasRecipient) {
+            chat = project.chats.stream().filter(ChatThread::isCodex).findFirst()
+                    .orElseGet(() -> promptCodexChat(project));
+            if (chat == null) return;
+        }
+        String key = project.id + ":" + chat.id;
+        String instruction = "Revise e ajuste o arquivo " + path + ": ";
+        drafts.merge(key, instruction, (draft, request) -> draft.isBlank() ? request : draft + "\n\n" + request);
+        selectChat(project, chat);
+    }
+
+    private ListView<?> fileDiffList(DiffParser.Result diff, IntConsumer editLine) {
         if (fileDiffMode.equals("Lado a lado")) {
             ListView<DiffParser.SideLine> list = new ListView<>(FXCollections.observableArrayList(diffParser.sideBySide(diff.lines())));
             list.getStyleClass().add("files-diff-list");
@@ -956,13 +1055,14 @@ abstract class FilesScreen extends TerminalsScreen {
                     setText(null);
                     if (empty || item == null) setGraphic(null);
                     else {
-                        HBox left = fileDiffHalf(item.left());
-                        HBox right = fileDiffHalf(item.right());
+                        HBox left = fileDiffHalf(item.left(), false);
+                        HBox right = fileDiffHalf(item.right(), false);
                         left.getStyleClass().add("files-diff-left");
                         left.prefWidthProperty().bind(list.widthProperty().subtract(20).divide(2));
                         right.prefWidthProperty().bind(list.widthProperty().subtract(20).divide(2));
                         left.maxWidthProperty().bind(left.prefWidthProperty());
                         right.maxWidthProperty().bind(right.prefWidthProperty());
+                        fileDiffEditOnDoubleClick(right, item.right(), editLine);
                         setGraphic(row(0, left, right));
                     }
                     getStyleClass().removeAll("files-row-add", "files-row-remove", "files-row-hunk");
@@ -970,7 +1070,12 @@ abstract class FilesScreen extends TerminalsScreen {
             });
             return list;
         }
-        ListView<DiffParser.Line> list = new ListView<>(FXCollections.observableArrayList(diff.lines()));
+        return fileSingleDiffList(diff.lines(), false, editLine);
+    }
+
+    private ListView<DiffParser.Line> fileSingleDiffList(List<DiffParser.Line> lines, boolean previousVersion,
+                                                         IntConsumer editLine) {
+        ListView<DiffParser.Line> list = new ListView<>(FXCollections.observableArrayList(lines));
         list.getStyleClass().add("files-diff-list");
         list.setFixedCellSize(23);
         list.setCellFactory(view -> new ListCell<>() {
@@ -978,7 +1083,9 @@ abstract class FilesScreen extends TerminalsScreen {
                 super.updateItem(item, empty);
                 getStyleClass().removeAll("files-row-add", "files-row-remove", "files-row-hunk", "files-row-section");
                 if (empty || item == null) { setGraphic(null); setTooltip(null); return; }
-                setGraphic(fileDiffHalf(item));
+                HBox line = fileDiffHalf(item, previousVersion);
+                fileDiffEditOnDoubleClick(line, item, editLine);
+                setGraphic(line);
                 if (item.kind() == '+') getStyleClass().add("files-row-add");
                 else if (item.kind() == '-') getStyleClass().add("files-row-remove");
                 else if (item.kind() == 'h') getStyleClass().add("files-row-hunk");
@@ -989,7 +1096,17 @@ abstract class FilesScreen extends TerminalsScreen {
         return list;
     }
 
-    HBox fileDiffHalf(DiffParser.Line line) {
+    private void fileDiffEditOnDoubleClick(Node row, DiffParser.Line line, IntConsumer editLine) {
+        if (editLine == null || line == null || line.newNumber() == 0 || line.kind() == 'm') return;
+        row.setOnMouseClicked(event -> {
+            if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
+                event.consume();
+                editLine.accept(line.newNumber());
+            }
+        });
+    }
+
+    private HBox fileDiffHalf(DiffParser.Line line, boolean previousVersion) {
         String text = line == null ? "" : line.text();
         Label oldNumber = label(line == null || line.oldNumber() == 0 ? "" : Integer.toString(line.oldNumber()), "files-line-number");
         Label newNumber = label(line == null || line.newNumber() == 0 ? "" : Integer.toString(line.newNumber()), "files-line-number");
@@ -1016,7 +1133,7 @@ abstract class FilesScreen extends TerminalsScreen {
         code.setClip(clip);
         code.setMinWidth(0);
         code.setMaxWidth(Double.MAX_VALUE);
-        HBox half = row(0, oldNumber, newNumber, code);
+        HBox half = previousVersion ? row(0, oldNumber, code) : row(0, oldNumber, newNumber, code);
         HBox.setHgrow(code, Priority.ALWAYS);
         HBox.setHgrow(half, Priority.ALWAYS);
         half.setMinWidth(0);

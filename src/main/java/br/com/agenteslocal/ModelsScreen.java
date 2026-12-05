@@ -2,11 +2,12 @@ package br.com.agenteslocal;
 
 import br.com.agenteslocal.window.ModalStyle;
 import br.com.agenteslocal.codex.CodexConnectionService;
+import br.com.agenteslocal.codex.CodexModelCatalog.Model;
+import br.com.agenteslocal.codex.CodexSpeed;
 import br.com.agenteslocal.codex.CodexUsageService;
 import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.Project;
 import javafx.application.Platform;
-import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -17,8 +18,8 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ProgressBar;
-import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -29,8 +30,8 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** Codex connection, model selection, and usage interface. */
 abstract class ModelsScreen extends IntegrationsScreen {
@@ -38,7 +39,7 @@ abstract class ModelsScreen extends IntegrationsScreen {
         Project project = project();
         VBox page = page();
         page.getChildren().add(row(14,
-                heading("Modelos e conexão", "Use o login do Codex neste computador e escolha o modelo de cada agente."),
+                heading("Modelos e conexão", "Conecte sua conta Codex e ajuste o modelo e a velocidade de cada agente."),
                 grow(), button("Testar conexão", "outline-button", () -> show("models"))));
 
         HBox columns = row(18);
@@ -50,38 +51,41 @@ abstract class ModelsScreen extends IntegrationsScreen {
         HBox.setHgrow(right, Priority.ALWAYS);
 
         VBox configured = card();
-        List<String> detectedModels = codexService.availableModels();
-        String detectedDefault = codexService.defaultModel();
+        Map<String, Model> catalog = codexService.selectableModels();
+        Label catalogNote = label(catalog.isEmpty()
+                ? "Catálogo local indisponível. As opções abaixo incluem modelos conhecidos pelo Maestro."
+                : "Catálogo local do Codex. O CLI confirma o acesso da sua conta ao executar.", "tiny-muted");
+        catalogNote.setWrapText(true);
         configured.getChildren().addAll(label("Modelos para selecionar", "section-title"),
-                label("Mesmas opções do VS Code. O Codex confirma o acesso da sua conta ao executar.", "tiny-muted"));
-        List<String> modelNames = new ArrayList<>(List.of("Padrão do Codex", "gpt-6.1-sol",
-                "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"));
-        detectedModels.stream().filter(model -> !modelNames.contains(model)).forEach(modelNames::add);
+                catalogNote);
+        List<String> modelNames = modelChoices(catalog);
         project.agents.stream().map(agent -> agent.model).filter(model -> model != null && !model.isBlank())
-                .filter(model -> !modelNames.contains(model)).forEach(modelNames::add);
+                .distinct().filter(model -> !modelNames.contains(model)).forEach(modelNames::add);
         for (String modelName : modelNames) {
             long count = project.agents.stream().filter(agent -> modelName.equals(agent.model)).count();
-            configured.getChildren().add(row(10, label(modelDisplayName(modelName), "row-title"), grow(),
-                    detectedModels.isEmpty() || modelName.equals("Padrão do Codex") || detectedModels.contains(modelName)
-                            ? new Region() : label("não listado neste CLI", "tiny-muted"),
+            Model entry = catalog.get(modelName);
+            String status = "";
+            if (entry != null && !entry.listed()) status = "Oculto no CLI";
+            else if (entry == null && !catalog.isEmpty() && !modelName.equals(DEFAULT_CODEX_MODEL)) {
+                status = "Fora do catálogo";
+            }
+            configured.getChildren().add(row(10, label(modelDisplayName(modelName, catalog), "row-title"), grow(),
+                    status.isEmpty() ? new Region() : label(status, "tiny-muted"),
                     label(count + (count == 1 ? " agente" : " agentes"), "tiny-muted")));
         }
         left.getChildren().add(configured);
 
         VBox assignments = card();
-        assignments.getChildren().addAll(label("Modelo de cada agente", "section-title"),
-                label(detectedDefault.isBlank()
-                        ? "Padrão usa a escolha do Codex CLI. Níveis de raciocínio variam por modelo."
-                        : "Padrão usará " + detectedDefault + ", disponível no Codex CLI. Níveis de raciocínio variam por modelo.",
-                        "tiny-muted"));
+        assignments.getChildren().addAll(label("Modelo e velocidade por agente", "section-title"),
+                label("Padrão usa a escolha do Codex CLI. Níveis de raciocínio variam por modelo.", "tiny-muted"));
         for (Agent agent : project.agents) {
             ComboBox<String> model = new ComboBox<>();
             model.getStyleClass().add("model-select");
             model.getItems().addAll(modelNames);
             model.getItems().add("Outro ID...");
-            model.setCellFactory(list -> modelOptionCell());
-            model.setButtonCell(modelOptionCell());
-            model.setValue(agent.model == null || agent.model.isBlank() ? "Padrão do Codex" : agent.model);
+            model.setCellFactory(list -> modelOptionCell(catalog));
+            model.setButtonCell(modelOptionCell(catalog));
+            model.setValue(agent.model == null || agent.model.isBlank() ? DEFAULT_CODEX_MODEL : agent.model);
             model.setPrefWidth(195);
             model.setDisable(!agent.status.equals("disponível"));
             model.valueProperty().addListener((o, before, after) -> {
@@ -105,7 +109,30 @@ abstract class ModelsScreen extends IntegrationsScreen {
                 agent.reasoningEffort = after;
                 save();
             });
-            HBox line = row(10, avatar(agent), label(agent.name, "row-title"), grow(), model, effort);
+            ComboBox<CodexSpeed> speed = codexSpeedPicker(agent.codexSpeed);
+            speed.setOnAction(event -> {
+                CodexSpeed previous = agent.codexSpeed;
+                CodexSpeed selected = speed.getValue();
+                if (selected == null || selected == previous) return;
+                agent.codexSpeed = selected;
+                try {
+                    repository.save(data);
+                } catch (IOException error) {
+                    agent.codexSpeed = previous;
+                    speed.setValue(previous);
+                    alert("Velocidade do Codex", "Não foi possível salvar a escolha: " + error.getMessage());
+                }
+            });
+            Label modelLabel = label("Modelo", "field-label");
+            modelLabel.setLabelFor(model);
+            Label effortLabel = label("Raciocínio", "field-label");
+            effortLabel.setLabelFor(effort);
+            Label speedLabel = label("Velocidade", "field-label");
+            speedLabel.setLabelFor(speed);
+            FlowPane settings = new FlowPane(10, 8, new VBox(4, modelLabel, model),
+                    new VBox(4, effortLabel, effort), new VBox(4, speedLabel, speed));
+            settings.setPrefWrapLength(320);
+            VBox line = new VBox(8, row(10, avatar(agent), label(agent.name, "row-title")), settings);
             line.getStyleClass().add("list-row");
             assignments.getChildren().add(line);
         }
@@ -358,43 +385,22 @@ abstract class ModelsScreen extends IntegrationsScreen {
         });
     }
 
-    ListCell<String> modelOptionCell() {
+    ListCell<String> modelOptionCell(Map<String, Model> catalog) {
         return new ListCell<>() {
             @Override
             protected void updateItem(String item, boolean empty) {
                 super.updateItem(item, empty);
-                setText(empty || item == null ? null : modelDisplayName(item));
+                setText(empty || item == null ? null : modelDisplayName(item, catalog));
             }
-        };
-    }
-
-    String modelDisplayName(String model) {
-        return switch (model) {
-            case "Padrão do Codex" -> "Padrão";
-            case "gpt-6.1-sol" -> "GPT-6.1 Sol";
-            case "gpt-6-astra" -> "GPT-6 Astra";
-            case "gpt-6-sol" -> "GPT-6 Sol";
-            case "gpt-6-luna" -> "GPT-6 Luna";
-            case "gpt-5.6-sol" -> "GPT-5.6 Sol";
-            case "gpt-5.6-terra" -> "GPT-5.6 Terra";
-            case "gpt-5.6-luna" -> "GPT-5.6 Luna";
-            default -> model;
         };
     }
 
     void editModelId(Agent agent) {
-        Dialog<ButtonType> dialog = dialog("Modelo de " + agent.name);
-        TextField id = field(agent.model == null || agent.model.equals("Padrão do Codex") ? "" : agent.model,
-                "ID do modelo no Codex");
-        VBox form = new VBox(10, label("Informe um modelo disponível para sua conta.", "muted"), id);
-        form.setPadding(new Insets(8));
-        dialog.getDialogPane().setContent(form);
-        dialog.showAndWait().ifPresent(result -> {
-            if (result.getButtonData() == ButtonBar.ButtonData.OK_DONE && !id.getText().isBlank()) {
-                agent.model = id.getText().trim();
-                save();
-            }
-        });
+        String id = promptModelId("Modelo de " + agent.name, agent.model);
+        if (id != null) {
+            agent.model = id;
+            save();
+        }
         show("models");
     }
 

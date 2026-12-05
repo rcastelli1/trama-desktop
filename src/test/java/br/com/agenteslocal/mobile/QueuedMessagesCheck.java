@@ -15,7 +15,8 @@ public final class QueuedMessagesCheck {
         Project project = Project.create("Fila", "", System.getProperty("java.io.tmpdir"));
         workspace.projects.add(project);
         ChatThread chat = project.activeChat();
-        Agent agent = project.agents.getFirst();
+        Agent agent = Agent.template("Agente da fila", "", "", "#6c9ed6", false);
+        project.agents.add(agent);
         Task first = add(project, chat, agent, "Primeira");
         Task second = add(project, chat, agent, "Segunda");
         Task third = add(project, chat, agent, "Terceira");
@@ -78,6 +79,19 @@ public final class QueuedMessagesCheck {
         project.tasks.addAll(List.of(codexA, codexB));
         if (QueuedMessages.sameQueue(codexA, codexB) || QueuedMessages.move(project, codexB, "up"))
             throw new AssertionError("Filas de chats Codex diferentes foram misturadas");
+        ChatThread anotherGroup = new ChatThread();
+        project.chats.add(anotherGroup);
+        Task other = add(project, anotherGroup, agent, "Outra conversa");
+        Task last = add(project, chat, agent, "Última");
+        int otherPosition = project.tasks.indexOf(other);
+        if (!QueuedMessages.forChat(project, chat).equals(List.of(first, third, last))
+                || QueuedMessages.sameQueue(last, other)
+                || !QueuedMessages.move(project, last, "top")
+                || !QueuedMessages.forChat(project, chat).equals(List.of(last, first, third))
+                || project.tasks.get(otherPosition) != other
+                || QueuedMessages.move(project, other, "up")) {
+            throw new AssertionError("A prioridade afetou a fila de outra conversa do mesmo agente");
+        }
         JsonObject newChat = new JsonObject();
         newChat.addProperty("name", "Codex direto");
         newChat.addProperty("codexChat", true);

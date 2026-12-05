@@ -1,5 +1,6 @@
 package br.com.agenteslocal.codex;
 
+import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.ChatMessage;
 import br.com.agenteslocal.model.WorkspaceData.ChatAnnotation;
 import br.com.agenteslocal.model.WorkspaceData.ChatThread;
@@ -10,11 +11,13 @@ import com.google.gson.Gson;
 public final class ChatAnnotationCheck {
     public static void main(String[] args) {
         Project project = Project.create("Teste", "", ".");
+        Agent agent = Agent.template("Planejador", "", "", "#6c9ed6", false);
+        project.agents.add(agent);
         ChatThread chat = project.activeChat();
-        ChatMessage original = ChatMessage.of("agent", project.agents.getFirst().id,
+        ChatMessage original = ChatMessage.of("agent", agent.id,
                 "Planejador", "Primeiro parágrafo. Segundo trecho para comentar. Última frase.");
         chat.messages.add(original);
-        ChatMessage annotation = ChatMessage.of("user", project.agents.getFirst().id,
+        ChatMessage annotation = ChatMessage.of("user", agent.id,
                 "Você", "Explique melhor este trecho.");
         annotation.replyToMessageId = original.id;
         annotation.replySender = original.sender;
@@ -30,11 +33,11 @@ public final class ChatAnnotationCheck {
         chat.messages.add(loaded);
         Task current = new Task();
         current.chatId = chat.id;
-        current.agentId = project.agents.getFirst().id;
+        current.agentId = agent.id;
         String context = new SharedProjectContext().build(project, chat, current);
         if (!context.contains("Comentário sobre trecho de Planejador: Segundo trecho para comentar."))
             throw new AssertionError("O trecho citado não chegou ao contexto do agente.");
-        ChatMessage combined = ChatMessage.of("user", project.agents.getFirst().id, "Você", "Compare os dois pontos.");
+        ChatMessage combined = ChatMessage.of("user", agent.id, "Você", "Compare os dois pontos.");
         combined.annotations.add(note(original, "Primeiro parágrafo.", "Explique o início."));
         combined.annotations.add(note(original, "Última frase.", "Explique o final."));
         ChatMessage restored = gson.fromJson(gson.toJson(combined), ChatMessage.class);

@@ -36,12 +36,8 @@ public final class CodexService {
         return executable() != null;
     }
 
-    public List<String> availableModels() {
-        return modelCatalog.availableModels();
-    }
-
-    public String defaultModel() {
-        return modelCatalog.defaultModel();
+    public Map<String, CodexModelCatalog.Model> selectableModels() {
+        return modelCatalog.selectableModels();
     }
 
     public void setConfiguredExecutable(String executable) {
@@ -164,6 +160,11 @@ public final class CodexService {
         if (agent.reasoningEffort != null && !agent.reasoningEffort.equals("Padrão")) {
             command.add("-c");
             command.add("model_reasoning_effort=" + gson.toJson(agent.reasoningEffort));
+        }
+        CodexSpeed speed = task.codexSpeed == null ? agent.codexSpeed : task.codexSpeed;
+        if (speed != null && speed != CodexSpeed.CODEX_DEFAULT) {
+            command.add("-c");
+            command.add("service_tier=" + gson.toJson(speed.serviceTier()));
         }
         for (var mcp : project.mcps) {
             if (!mcp.enabled || !mcp.name.matches("[A-Za-z0-9_-]+")) continue;

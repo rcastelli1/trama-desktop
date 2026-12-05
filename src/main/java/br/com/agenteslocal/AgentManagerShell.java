@@ -27,6 +27,7 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.animation.TranslateTransition;
 import javafx.application.Platform;
+import javafx.beans.property.SimpleIntegerProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
@@ -35,6 +36,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -66,6 +68,7 @@ import java.util.List;
 abstract class AgentManagerShell extends AgentManagerCore {
     private long sidebarChatApprovals;
     private long sidebarTaskApprovals;
+    private final SimpleIntegerProperty conversationActivityRevision = new SimpleIntegerProperty();
     @Override
     public void start(Stage primaryStage) {
         stage = primaryStage;
@@ -174,7 +177,10 @@ abstract class AgentManagerShell extends AgentManagerCore {
         desktopReminderNotifier = new DesktopReminderNotifier(this::restoreMainWindow);
         if (data.miniPlayerEnabled) createMiniPlayer();
         stage.requestFocus();
-        stage.focusedProperty().addListener((obs, oldValue, newValue) -> Platform.runLater(this::syncMiniPlayer));
+        stage.focusedProperty().addListener((obs, oldValue, focused) -> {
+            Platform.runLater(this::syncMiniPlayer);
+            if (focused) root.lookupAll(".chat-history").forEach(node -> ((ChatHistory) node).requestLayout());
+        });
         stage.iconifiedProperty().addListener((obs, oldValue, newValue) -> Platform.runLater(this::syncMiniPlayer));
         stage.showingProperty().addListener((obs, oldValue, newValue) -> Platform.runLater(this::syncMiniPlayer));
         Platform.runLater(this::resumeQueuedTasks);
@@ -313,13 +319,31 @@ abstract class AgentManagerShell extends AgentManagerCore {
         } catch (IOException e) {
             alert("Salvar dados", "Não foi possível salvar: " + e.getMessage());
         }
-        if (miniPlayer != null) {
-            Runnable refreshPlayer = () -> {
-                if (miniPlayer != null && miniPlayer.isShowing()) miniPlayer.refresh();
-            };
-            if (Platform.isFxApplicationThread()) refreshPlayer.run();
-            else Platform.runLater(refreshPlayer);
-        }
+        Runnable refresh = () -> {
+            refreshConversationActivity();
+            if (miniPlayer != null && miniPlayer.isShowing()) miniPlayer.refresh();
+        };
+        if (Platform.isFxApplicationThread()) refresh.run();
+        else Platform.runLater(refresh);
+    }
+
+    void refreshConversationActivity() {
+        conversationActivityRevision.set(conversationActivityRevision.get() + 1);
+    }
+
+    ConversationActivity conversationActivity(Project project, ChatThread chat, boolean compact) {
+        return new ConversationActivity(project, chat, compact, conversationActivityRevision);
+    }
+
+    void observeConversationHistory(ChatThread chat, ChatHistory history) {
+        history.setOnVisibleMessagesChanged(() -> {
+            if (chat.unseenCompletionIds.isEmpty() || stage == null || !stage.isFocused()) return;
+            Platform.runLater(() -> {
+                if (!stage.isFocused() || stage.isIconified() || history.getScene() != stage.getScene()
+                        || history.getScene() == null) return;
+                if (chat.unseenCompletionIds.removeAll(history.visibleMessageIds())) save();
+            });
+        });
     }
 
     List<MiniPlayer.Entry> miniPlayerEntries() {
@@ -521,7 +545,9 @@ abstract class AgentManagerShell extends AgentManagerCore {
                     show("overview");
                 });
                 b.setMaxWidth(Double.MAX_VALUE);
-                bar.getChildren().add(b);
+                b.setMinWidth(0);
+                HBox.setHgrow(b, Priority.ALWAYS);
+                bar.getChildren().add(row(3, b, conversationActivity(other, null, true)));
             }
             if (data.projects.isEmpty()) bar.getChildren().add(label("Nenhum projeto ainda", "muted"));
         }
@@ -560,12 +586,13 @@ abstract class AgentManagerShell extends AgentManagerCore {
                     () -> selectChat(project, chat));
             open.setGraphic(UiIcons.icon("message-circle", 14));
             open.setTooltip(new Tooltip(chat.name));
+            open.setContextMenu(conversationMenu(project, chat));
             open.setMinWidth(0);
             open.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(open, Priority.ALWAYS);
             Button rename = button("✎", "chat-thread-rename", () -> renameChat(project, chat));
             rename.setTooltip(new Tooltip("Renomear conversa"));
-            HBox line = row(2, open, rename);
+            HBox line = row(2, open, conversationActivity(project, chat, true), rename);
             line.getStyleClass().add("chat-thread-row");
             entries.getChildren().add(line);
         }
@@ -582,10 +609,12 @@ abstract class AgentManagerShell extends AgentManagerCore {
                     () -> selectChat(project, chat));
             open.setGraphic(UiIcons.icon("terminal", 14));
             open.setTooltip(new Tooltip("Chat individual com o Codex"));
+            open.setContextMenu(conversationMenu(project, chat));
+            open.setMinWidth(0);
             open.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(open, Priority.ALWAYS);
             Button rename = button("✎", "chat-thread-rename", () -> renameChat(project, chat));
-            entries.getChildren().add(row(2, open, rename));
+            entries.getChildren().add(row(2, open, conversationActivity(project, chat, true), rename));
         }
         Label individualTitle = label("INDIVIDUAIS", "eyebrow");
         VBox.setMargin(individualTitle, new Insets(10, 0, 4, 0));
@@ -599,16 +628,25 @@ abstract class AgentManagerShell extends AgentManagerCore {
                     () -> openPrivateChat(project, agent));
             open.setGraphic(smallAvatar(agent, 9));
             open.setTooltip(new Tooltip("Conversa individual com " + agent.name));
+            if (privateChat != null) open.setContextMenu(conversationMenu(project, privateChat));
             open.setMaxWidth(Double.MAX_VALUE);
-            entries.getChildren().add(open);
+            if (privateChat == null) entries.getChildren().add(open);
+            else {
+                open.setMinWidth(0);
+                HBox.setHgrow(open, Priority.ALWAYS);
+                entries.getChildren().add(row(2, open, conversationActivity(project, privateChat, true)));
+            }
         }
         for (ChatThread chat : project.chats) {
             if (!chat.isPrivate() || project.agent(chat.privateAgentId) != null) continue;
             Button open = button(shorten(chat.name + " (agente removido)", 27),
                     chat.id.equals(project.activeChatId) ? "chat-thread-button selected" : "chat-thread-button",
                     () -> selectChat(project, chat));
+            open.setContextMenu(conversationMenu(project, chat));
+            open.setMinWidth(0);
             open.setMaxWidth(Double.MAX_VALUE);
-            entries.getChildren().add(open);
+            HBox.setHgrow(open, Priority.ALWAYS);
+            entries.getChildren().add(row(2, open, conversationActivity(project, chat, true)));
         }
         ScrollPane list = new ScrollPane(entries);
         list.setFitToWidth(true);
@@ -618,6 +656,8 @@ abstract class AgentManagerShell extends AgentManagerCore {
         section.getChildren().add(list);
         return section;
     }
+
+    abstract ContextMenu conversationMenu(Project project, ChatThread chat);
 
     void createChat(Project project) {
         Dialog<ButtonType> prompt = dialog("Nova conversa");
@@ -722,6 +762,7 @@ abstract class AgentManagerShell extends AgentManagerCore {
             Label caption = label(title, "nav-text");
             caption.setWrapText(false);
             HBox content = row(8, UiIcons.icon(icon, 18), caption);
+            if (page.equals("chat")) content.getChildren().add(conversationActivity(project(), null, true));
             if (count > 0) {
                 content.getChildren().addAll(grow(), label(String.valueOf(count),
                         "nav-count", page.equals("chat") ? "chat-count" : "tasks-count"));

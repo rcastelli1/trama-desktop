@@ -99,7 +99,7 @@ abstract class ChatExecution extends ChatMessages {
         task.prompt = queuedPrompt(chat, message);
         task.updatedAt = WorkspaceData.now();
         save();
-        if (data.activeProjectId.equals(project.id) && screen.equals("chat")) show("chat");
+        if (data.activeProjectId.equals(project.id) && chatViewVisible()) refreshVisibleChat();
         return true;
     }
 
@@ -112,7 +112,7 @@ abstract class ChatExecution extends ChatMessages {
             task.updatedAt = WorkspaceData.now();
             chat.messages.add(ChatMessage.of("system", "", "Sistema", "Retomada automática cancelada para: " + task.title));
             save();
-            if (data.activeProjectId.equals(project.id) && screen.equals("chat")) show("chat");
+            if (data.activeProjectId.equals(project.id) && chatViewVisible()) refreshVisibleChat();
             return true;
         }
         if (message == null) return false;
@@ -126,14 +126,14 @@ abstract class ChatExecution extends ChatMessages {
             catch (IOException ignored) { }
         }
         save();
-        if (data.activeProjectId.equals(project.id) && screen.equals("chat")) show("chat");
+        if (data.activeProjectId.equals(project.id) && chatViewVisible()) refreshVisibleChat();
         return true;
     }
 
     boolean moveQueuedMessage(Project project, Task task, String direction) {
         if (!QueuedMessages.move(project, task, direction)) return false;
         save();
-        if (data.activeProjectId.equals(project.id) && screen.equals("chat")) show("chat");
+        if (data.activeProjectId.equals(project.id) && chatViewVisible()) refreshVisibleChat();
         return true;
     }
 
@@ -589,6 +589,8 @@ abstract class ChatExecution extends ChatMessages {
         Task task = new Task();
         task.chatId = chat.id;
         task.agentId = ChatThread.CODEX_ID;
+        task.codexModel = chat.codexModel;
+        task.codexSpeed = chat.codexSpeed;
         task.title = text.isBlank() ? annotations.isEmpty() ? "Analisar anexos" : "Analisar anotações"
                 : shorten(text, 72);
         task.prompt = queuedPrompt(chat, user);
@@ -660,6 +662,9 @@ abstract class ChatExecution extends ChatMessages {
         beginCodexAttempt(chat, task);
         Agent codex = Agent.template("Codex", "Assistente direto do projeto", "", "#a3a3a1",
                 chat.codexCanEditFiles && !"bloquear".equals(project.writePolicy));
+        if (task.codexModel == null) task.codexModel = chat.codexModel;
+        if (task.codexSpeed == null) task.codexSpeed = chat.codexSpeed;
+        codex.model = task.codexModel;
         String knowledge = knowledgeService.retrieve(project, task.prompt, ChatThread.CODEX_ID);
         String context = sharedProjectContext.build(project, chat, task)
                 + (chat.codexMayReadOtherChats ? "\n"
@@ -692,6 +697,7 @@ abstract class ChatExecution extends ChatMessages {
                             ChatMessage answer = ChatMessage.of("agent", ChatThread.CODEX_ID, "Codex", update.text());
                             answer.taskId = task.id;
                             chat.messages.add(answer);
+                            chat.unseenCompletionIds.add(answer.id);
                             agentMessageSound.playMessage();
                             startNextCodexTask(project, chat);
                         }
@@ -734,7 +740,10 @@ abstract class ChatExecution extends ChatMessages {
     void addAgentMessage(Project project, ChatThread chat, Agent agent, ChatMessage message,
                                  boolean completed) {
         chat.messages.add(message);
-        if (completed) agentMessageSound.playCompletion();
+        if (completed) {
+            chat.unseenCompletionIds.add(message.id);
+            agentMessageSound.playCompletion();
+        }
         else agentMessageSound.playMessage();
         if (pushNotifications != null) pushNotifications.message(project, chat, agent, message, completed);
     }
@@ -1071,6 +1080,7 @@ abstract class ChatExecution extends ChatMessages {
                         && !task.id.equals(item.id))
                 .reduce((first, second) -> second).orElse(null);
         if (previousTask != null && "Falhou".equals(previousTask.status)) agent.chatSessions.remove(chat.id);
+        if (task.codexSpeed == null) task.codexSpeed = agent.codexSpeed;
         beginCodexAttempt(chat, task);
         agent.status = agent.canEditFiles && !"bloquear".equals(project.writePolicy) ? "trabalhando" : "lendo";
         String context = knowledgeService.retrieve(project, task.prompt, agent.id);

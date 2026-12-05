@@ -26,6 +26,7 @@ final class ChatHistory extends Region {
     private double offset;
     private boolean pinToEnd;
     private boolean layingOut;
+    private Runnable onVisibleMessagesChanged = () -> {};
 
     ChatHistory(VBox timeline) {
         this.timeline = timeline;
@@ -76,6 +77,10 @@ final class ChatHistory extends Region {
     }
 
     boolean isAtEnd() { return scrollbar.getMax() - offset <= 12; }
+
+    List<String> visibleMessageIds() { return anchors.stream().map(Anchor::id).toList(); }
+
+    void setOnVisibleMessagesChanged(Runnable listener) { onVisibleMessagesChanged = listener; }
 
     void goToEnd() {
         scrollTo(scrollbar.getMax());
@@ -149,6 +154,7 @@ final class ChatHistory extends Region {
                 visible.add(new Anchor(id, top - offset));
         }
         anchors = visible;
+        onVisibleMessagesChanged.run();
     }
 
     private static double rowTop(Node row) { return row.getLayoutY() + row.getLayoutBounds().getMinY(); }

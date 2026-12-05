@@ -17,6 +17,8 @@ public final class ScheduledMessageCheck {
         WorkspaceRepository repository = new WorkspaceRepository();
         WorkspaceData workspace = new WorkspaceData();
         Project project = Project.create("Teste", "", System.getProperty("java.io.tmpdir"));
+        Agent agent = Agent.template("Programador", "", "", "#6c9ed6", false);
+        project.agents.add(agent);
         workspace.projects.add(project);
         ChatThread chat = project.activeChat();
         MobileApi api = new MobileApi(() -> workspace, repository, new MobileApi.Actions() {
@@ -35,7 +37,7 @@ public final class ScheduledMessageCheck {
         String path = "/api/projects/" + project.id + "/chats/" + chat.id + "/scheduled";
         JsonObject body = new JsonObject();
         body.addProperty("text", "Lembrar o Programador");
-        body.addProperty("agentId", project.agents.getFirst().id);
+        body.addProperty("agentId", agent.id);
         body.addProperty("kind", "time");
         body.addProperty("dueAt", System.currentTimeMillis() + 120_000);
         JsonObject file = new JsonObject();

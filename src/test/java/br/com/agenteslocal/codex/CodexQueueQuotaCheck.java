@@ -4,6 +4,7 @@ import br.com.agenteslocal.chat.QueuedMessages;
 import br.com.agenteslocal.codex.CodexUsageService.UsageSnapshot;
 import br.com.agenteslocal.codex.CodexUsageService.Window;
 import br.com.agenteslocal.model.WorkspaceData;
+import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.ChatMessage;
 import br.com.agenteslocal.model.WorkspaceData.ChatThread;
 import br.com.agenteslocal.model.WorkspaceData.Project;
@@ -61,7 +62,9 @@ public final class CodexQueueQuotaCheck {
     private static void prioritizesInterruptedTurns() {
         Project project = Project.create("Fila", "", "");
         ChatThread chat = project.activeChat();
-        String agent = project.agents.getFirst().id;
+        Agent exampleAgent = new Agent();
+        project.agents.add(exampleAgent);
+        String agent = exampleAgent.id;
         Task queued = task(project, chat.id, agent, false);
         Task continuation = task(project, chat.id, agent, true);
         Task next = task(project, chat.id, agent, false);

@@ -76,6 +76,11 @@ public final class FileEditorPane extends BorderPane {
 
     public void setCodeFont(String family) { area.setStyle(EditorFonts.style(family)); }
 
+    public void setMiniMapVisible(boolean visible) {
+        miniMap.setManaged(visible);
+        miniMap.setVisible(visible);
+    }
+
     public void refreshStatus() { updateStatus(); }
 
     public Label statusBar() { return status; }

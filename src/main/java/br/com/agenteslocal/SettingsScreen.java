@@ -512,7 +512,10 @@ abstract class SettingsScreen extends ModelsScreen {
             return;
         }
         if (!confirm("Apagar histórico", "Apagar as conversas, tarefas e aprovações deste projeto? Esta ação não remove arquivos nem fontes de conhecimento.")) return;
-        project.chats.forEach(chat -> chat.messages.clear());
+        project.chats.forEach(chat -> {
+            chat.messages.clear();
+            chat.unseenCompletionIds.clear();
+        });
         project.messages.clear();
         project.tasks.clear();
         project.approvals.clear();

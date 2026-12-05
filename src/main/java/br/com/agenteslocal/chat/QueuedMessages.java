@@ -5,6 +5,7 @@ import br.com.agenteslocal.model.WorkspaceData.ChatThread;
 import br.com.agenteslocal.model.WorkspaceData.Project;
 import br.com.agenteslocal.model.WorkspaceData.Task;
 
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
@@ -19,6 +20,10 @@ public final class QueuedMessages {
     public static List<Task> list(Project project) {
         return project.tasks.stream().filter(QueuedMessages::pending)
                 .sorted(Comparator.comparing(task -> !task.resumeAfterQuota)).toList();
+    }
+
+    public static List<Task> forChat(Project project, ChatThread chat) {
+        return list(project).stream().filter(task -> chat.id.equals(task.chatId)).toList();
     }
 
     public static Task next(Project project, String agentId, String chatId) {
@@ -43,12 +48,13 @@ public final class QueuedMessages {
         if (!pending(task) || task.resumeAfterQuota) return false;
         int current = project.tasks.indexOf(task);
         if (current < 0) return false;
-        int target = -1;
+        int position = current;
         if ("up".equals(direction) || "top".equals(direction)) {
             for (int index = current - 1; index >= 0; index--) {
                 Task candidate = project.tasks.get(index);
                 if (pending(candidate) && !candidate.resumeAfterQuota && sameQueue(task, candidate)) {
-                    target = index;
+                    Collections.swap(project.tasks, position, index);
+                    position = index;
                     if ("up".equals(direction)) break;
                 }
             }
@@ -56,19 +62,16 @@ public final class QueuedMessages {
             for (int index = current + 1; index < project.tasks.size(); index++) {
                 Task candidate = project.tasks.get(index);
                 if (pending(candidate) && !candidate.resumeAfterQuota && sameQueue(task, candidate)) {
-                    target = index;
+                    Collections.swap(project.tasks, position, index);
+                    position = index;
                     break;
                 }
             }
         }
-        if (target < 0) return false;
-        project.tasks.remove(current);
-        project.tasks.add(target, task);
-        return true;
+        return position != current;
     }
 
     public static boolean sameQueue(Task first, Task second) {
-        if (!first.agentId.equals(second.agentId)) return false;
-        return !ChatThread.CODEX_ID.equals(first.agentId) || first.chatId.equals(second.chatId);
+        return first.agentId.equals(second.agentId) && first.chatId.equals(second.chatId);
     }
 }

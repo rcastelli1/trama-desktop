@@ -155,6 +155,27 @@
 .nav-button.selected .nav-text { -fx-text-fill: #f7f7f6; -fx-font-weight: bold; }
 .nav-count { -fx-min-width: 21; -fx-alignment: center; -fx-background-radius: 10; -fx-padding: 1 5; -fx-text-fill: #202020; -fx-font-size: 11px; -fx-font-weight: bold; }
 .chat-count { -fx-background-color: #d97870; }
+.conversation-activity-chip {
+    -fx-background-radius: 7;
+    -fx-border-radius: 7;
+    -fx-padding: 3 8;
+    -fx-graphic-text-gap: 5;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.conversation-activity.compact .conversation-activity-chip { -fx-padding: 3 4; }
+.conversation-activity-chip.working {
+    -fx-background-color: #263542;
+    -fx-border-color: #3b5366;
+    -fx-text-fill: #aed8f7;
+}
+.conversation-activity-chip.working .ui-icon-shape { -fx-stroke: #aed8f7; }
+.conversation-activity-chip.unread {
+    -fx-background-color: #253b30;
+    -fx-border-color: #3d5c49;
+    -fx-text-fill: #a9e6bd;
+}
+.conversation-activity-chip.unread .ui-icon-shape { -fx-stroke: #a9e6bd; }
 .chat-thread-section { -fx-padding: 2 0 8 12; }
 .chat-thread-create, .chat-thread-rename { -fx-background-color: transparent; -fx-text-fill: #aaa9a7; -fx-cursor: hand; -fx-padding: 2 7; -fx-background-radius: 6; }
 .chat-thread-create:hover, .chat-thread-rename:hover { -fx-background-color: #353535; -fx-text-fill: #f1f1ef; }
@@ -666,7 +687,7 @@
 .input-field:focused, .input-area:focused { -fx-border-color: #6a8097; }
 .recipient-select { -fx-pref-width: 160; }
 .recipient-select .list-cell { -fx-background-color: #252525; -fx-text-fill: #dededc; }
-.model-select {
+.model-select, .chat-model-menu {
     -fx-background-color: #292929;
     -fx-border-color: #3d3d3d;
     -fx-border-radius: 6;
@@ -675,6 +696,13 @@
 .model-select .list-cell { -fx-background-color: #292929; -fx-text-fill: #dededc; }
 .model-select .arrow-button { -fx-background-color: #292929; }
 .model-select .arrow { -fx-background-color: #a0a09e; }
+.chat-model-menu > .label { -fx-text-fill: #dededc; }
+.chat-model-menu > .arrow-button > .arrow { -fx-background-color: #a0a09e; }
+.chat-model-menu:hover, .chat-model-menu:showing, .chat-model-menu:focused { -fx-border-color: #6e6e6c; }
+.chat-model-menu .context-menu { -fx-background-color: #292929; -fx-border-color: #414141; }
+.chat-model-menu .menu-item .label { -fx-text-fill: #eeeeec; }
+.chat-model-menu .menu-item:focused { -fx-background-color: #36404a; }
+.chat-model-menu .radio-menu-item:checked .radio { -fx-background-color: #eeeeec; }
 .combo-box-popup .list-view { -fx-background-color: #2a2a2a; }
 .combo-box-popup .list-cell { -fx-text-fill: #eaeae8; -fx-background-color: #2a2a2a; }
 .combo-box-popup .list-cell:hover { -fx-background-color: #3a3a3a; }
@@ -838,6 +866,8 @@
 .chat-context-menu { -fx-background-color: #292929; -fx-border-color: #414141; -fx-border-radius: 7; -fx-background-radius: 7; }
 .chat-context-menu .menu-item:focused { -fx-background-color: #36404a; }
 .chat-context-menu .menu-item .label { -fx-text-fill: #eeeeec; }
+.chat-context-menu .check-menu-item:checked .check { -fx-background-color: #eeeeec; }
+.chat-context-menu .separator:horizontal .line { -fx-border-color: #414141 transparent transparent; }
 .system-message { -fx-padding: 3 48; }
 .chat-error-card { -fx-background-color: #292222; -fx-background-radius: 10; -fx-border-color: #714040; -fx-border-radius: 10; -fx-padding: 11 14; }
 .chat-error-title { -fx-text-fill: #e49393; -fx-font-size: 12px; -fx-font-weight: bold; }
@@ -948,7 +978,7 @@
     -fx-background-radius: 6;
 }
 .file-chat-chooser > .list-cell { -fx-text-fill: #e3e3e1; -fx-background-color: transparent; }
-.file-chat-chooser > .arrow-button > .arrow, .file-chat-header .menu-button .arrow { -fx-background-color: #a9a9a7; }
+.file-chat-chooser > .arrow-button > .arrow { -fx-background-color: #a9a9a7; }
 .file-chat-chooser .combo-box-popup .list-view { -fx-control-inner-background: #252525; }
 .file-chat-chooser .combo-box-popup .list-cell { -fx-text-fill: #e3e3e1; }
 .file-chat-chooser .combo-box-popup .list-cell:filled:hover,
@@ -1124,6 +1154,10 @@
 .files-code .code-property { -fx-fill: #f07178; }
 .files-code .code-operator { -fx-fill: #f29668; }
 .files-diff-left { -fx-border-color: #353535; -fx-border-width: 0 1 0 0; }
+.files-diff-editor { -fx-background-color: #191919; -fx-padding: 0; }
+.files-diff-editor > .split-pane-divider { -fx-background-color: #353535; -fx-padding: 0 2; }
+.files-diff-editor-heading { -fx-background-color: #1d1d1d; -fx-text-fill: #bfc0be;
+    -fx-border-color: #303030; -fx-border-width: 0 0 1 0; -fx-font-size: 11px; -fx-padding: 5 8; }
 .files-status { -fx-background-color: transparent; -fx-text-fill: #999997; -fx-font-size: 11px; -fx-padding: 1 0; }
 
 .dark-dialog {

@@ -2,6 +2,7 @@ package br.com.agenteslocal;
 
 import br.com.agenteslocal.chat.ChatMentionMenu;
 import br.com.agenteslocal.chat.LongTextAttachment;
+import br.com.agenteslocal.chat.QueuedMessages;
 import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.ChatMessage;
 import br.com.agenteslocal.model.WorkspaceData.ChatThread;
@@ -9,13 +10,17 @@ import br.com.agenteslocal.model.WorkspaceData.Project;
 import br.com.agenteslocal.window.UiIcons;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
+import javafx.geometry.Side;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.OverrunStyle;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextArea;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.KeyCode;
@@ -24,6 +29,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 
@@ -33,13 +39,15 @@ final class FileChatPane extends BorderPane {
     private final FilesScreen app;
     private final Project project;
     private final ComboBox<ChatThread> conversations = new ComboBox<>();
-    private final MenuButton options = new MenuButton();
+    private final ContextMenu optionsMenu = new ContextMenu();
     private final Label status;
+    private final VBox top;
     private final VBox draftExtras = new VBox(5);
     private ChatThread chat;
     private VBox messages;
     private ChatHistory history;
     private TextArea input;
+    private MenuButton modelMenu;
     private boolean updatingChoices;
 
     FileChatPane(FilesScreen app, Project project, Runnable close) {
@@ -62,22 +70,36 @@ final class FileChatPane extends BorderPane {
 
             @Override public ChatThread fromString(String value) { return null; }
         });
+        conversations.setCellFactory(list -> new ListCell<>() {
+            @Override protected void updateItem(ChatThread item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setGraphic(null);
+                    return;
+                }
+                Label name = new Label(conversations.getConverter().toString(item));
+                name.setMinWidth(0);
+                setGraphic(app.row(6, name, app.grow(), app.conversationActivity(project, item, true)));
+            }
+        });
         conversations.valueProperty().addListener((observable, before, after) -> {
             if (updatingChoices || after == null) return;
             openConversation(after);
             app.save();
         });
         HBox.setHgrow(conversations, Priority.ALWAYS);
-        options.setText("⋯");
-        options.getStyleClass().add("files-font-menu");
-        options.setAccessibleText("Opções da conversa");
+        Button options = app.fileIconButton("ellipsis", "Opções da conversa", () -> {});
+        optionsMenu.getStyleClass().add("chat-context-menu");
+        options.setContextMenu(optionsMenu);
+        options.setOnAction(event -> optionsMenu.show(options, Side.BOTTOM, 0, 0));
         status = app.label("", "tiny-muted");
+        status.getStyleClass().add("file-chat-queue-status");
         status.setTextOverrun(OverrunStyle.ELLIPSIS);
         status.setMaxWidth(Double.MAX_VALUE);
         status.setWrapText(true);
         status.visibleProperty().bind(status.textProperty().isNotEmpty());
         status.managedProperty().bind(status.visibleProperty());
-        VBox top = new VBox(8, header, app.row(6, conversations, options), status);
+        top = new VBox(8, header, app.row(6, conversations, options), new Region(), status);
         top.getStyleClass().add("file-chat-header");
         setTop(top);
 
@@ -104,6 +126,8 @@ final class FileChatPane extends BorderPane {
         messages = new VBox(10);
         messages.getStyleClass().add("messages");
         history = new ChatHistory(messages);
+        app.observeConversationHistory(chat, history);
+        top.getChildren().set(2, app.conversationActivity(project, chat, false));
         setCenter(history);
         setBottom(composer(selected));
         configureOptions(selected);
@@ -126,7 +150,7 @@ final class FileChatPane extends BorderPane {
     private void configureOptions(ChatThread selected) {
         MenuItem full = new MenuItem("Abrir na tela de Chat");
         full.setOnAction(event -> app.selectChat(project, selected));
-        options.getItems().setAll(full);
+        optionsMenu.getItems().setAll(full);
         if (selected.isCodex()) {
             CheckMenuItem edit = new CheckMenuItem("Permitir edição de arquivos");
             edit.setSelected(selected.codexCanEditFiles);
@@ -140,8 +164,10 @@ final class FileChatPane extends BorderPane {
                 selected.codexMayReadOtherChats = context.isSelected();
                 app.save();
             });
-            options.getItems().addAll(edit, context);
+            optionsMenu.getItems().addAll(edit, context);
         }
+        optionsMenu.getItems().add(new SeparatorMenuItem());
+        optionsMenu.getItems().addAll(app.conversationRemovalItems(project, selected, this::resume));
     }
 
     private VBox composer(ChatThread selected) {
@@ -188,6 +214,8 @@ final class FileChatPane extends BorderPane {
         Button attach = app.fileIconButton("paperclip", "Anexar arquivo", () -> app.attachFiles(project, selected));
         Button latest = app.fileIconButton("chevron-down", "Ir para as últimas mensagens", () -> history.goToEnd());
         HBox actions = app.row(6, attach, app.grow(), latest, submit);
+        modelMenu = selected.isCodex() ? app.codexModelMenu(selected) : null;
+        if (modelMenu != null) actions.getChildren().add(1, modelMenu);
         VBox box = new VBox(6, field, actions);
         box.getStyleClass().add("chat-composer");
         if (draftExtras.getParent() instanceof VBox previous) previous.getChildren().remove(draftExtras);
@@ -217,6 +245,7 @@ final class FileChatPane extends BorderPane {
         refresh();
         refreshChoices();
         configureOptions(chat);
+        if (modelMenu != null) modelMenu.setText(app.chatModelLabel(chat));
         String draft = app.drafts.getOrDefault(project.id + ":" + chat.id, "");
         if (!draft.equals(input.getText())) {
             input.setText(draft);
@@ -244,12 +273,12 @@ final class FileChatPane extends BorderPane {
     }
 
     private String conversationStatus() {
-        var tasks = project.tasks.stream().filter(task -> chat.id.equals(task.chatId)).toList();
-        if (app.data.codexQueueQuota.blocked()) return "Limite atingido. A fila retoma após a renovação.";
-        if (tasks.stream().anyMatch(task -> "Em andamento".equals(task.status))) return "Em andamento…";
-        long queued = tasks.stream().filter(task -> "Na fila".equals(task.status)).count();
-        if (queued > 0) return queued + (queued == 1 ? " mensagem na fila" : " mensagens na fila");
-        return "";
+        var tasks = QueuedMessages.forChat(project, chat);
+        if (tasks.isEmpty()) return "";
+        String count = tasks.size() + (tasks.size() == 1 ? " mensagem na fila" : " mensagens na fila");
+        if (app.data.codexQueueQuota.blocked() && tasks.stream().anyMatch(task -> "Na fila".equals(task.status)))
+            return count + " · Retoma após a renovação do limite";
+        return count;
     }
 
     void focusComposer() { Platform.runLater(input::requestFocus); }

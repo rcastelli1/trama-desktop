@@ -38,11 +38,16 @@ public final class WorkspaceRepository {
 
     public WorkspaceData load() throws IOException {
         Files.createDirectories(home);
-        if (!Files.exists(dataFile)) return new WorkspaceData();
+        if (!Files.exists(dataFile)) {
+            WorkspaceData data = new WorkspaceData();
+            data.legacySampleAgentsRemoved = true;
+            return data;
+        }
         try (Reader reader = Files.newBufferedReader(dataFile, StandardCharsets.UTF_8)) {
             WorkspaceData data = gson.fromJson(reader, WorkspaceData.class);
             if (data == null) data = new WorkspaceData();
             data.normalize();
+            LegacySampleAgents.removeUnused(data);
             for (WorkspaceData.Project project : data.projects) {
                 project.agents.forEach(agent -> agent.status = "disponível");
                 project.tasks.stream().filter(task -> task.status.equals("Em andamento"))

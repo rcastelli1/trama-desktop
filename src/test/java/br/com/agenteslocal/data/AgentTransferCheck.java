@@ -1,5 +1,6 @@
 package br.com.agenteslocal.data;
 
+import br.com.agenteslocal.codex.CodexSpeed;
 import br.com.agenteslocal.model.WorkspaceData.Agent;
 import br.com.agenteslocal.model.WorkspaceData.Project;
 
@@ -22,6 +23,7 @@ public final class AgentTransferCheck {
             original.visualId = "gota";
             original.model = "gpt-6-sol";
             original.reasoningEffort = "Alto";
+            original.codexSpeed = CodexSpeed.FAST;
             original.canEditFiles = true;
             original.canUseKnowledge = false;
             original.animations.wave = false;
@@ -50,6 +52,7 @@ public final class AgentTransferCheck {
                     && imported.visualId.equals("gota"), "visual não foi preservado");
             check(imported.model.equals(original.model) && imported.reasoningEffort.equals("Alto"),
                     "modelo não foi preservado");
+            check(imported.codexSpeed == CodexSpeed.FAST, "velocidade não foi preservada");
             check(imported.canEditFiles && !imported.canUseKnowledge
                     && !imported.animations.wave && !imported.animations.computer,
                     "permissões ou animações não foram preservadas");
@@ -58,6 +61,11 @@ public final class AgentTransferCheck {
                     "o agente importado carregou estado de outro projeto");
 
             Path invalid = directory.resolve("invalido.json");
+            Files.writeString(invalid, """
+                    {"format":"maestro-agents","version":1,"agents":[{"name":"Agente antigo"}]}
+                    """);
+            check(service.read(invalid).getFirst().codexSpeed == CodexSpeed.CODEX_DEFAULT,
+                    "agente antigo deixou de usar o padrão do Codex");
             Files.writeString(invalid, """
                     {"format":"maestro-agents","version":1,"agents":[
                       {"name":"Valido"}, {"name":"Invalido","color":"red"}
