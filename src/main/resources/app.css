@@ -28,10 +28,15 @@
 .chat-running-title .ui-icon-shape,
 .chat-answered-card .ui-icon-shape { -fx-stroke: #81c695; }
 .mcp-icon .ui-icon-shape { -fx-stroke: #cfcfcd; }
-.sidebar {
+.sidebar-scroll, .sidebar-scroll > .viewport {
     -fx-background-color: #202020;
+    -fx-padding: 0;
+}
+.sidebar-scroll {
     -fx-border-color: #303030;
     -fx-border-width: 0 1 0 0;
+}
+.sidebar {
     -fx-padding: 19 13 15 13;
 }
 .sidebar.collapsed { -fx-padding: 19 10 15 10; }

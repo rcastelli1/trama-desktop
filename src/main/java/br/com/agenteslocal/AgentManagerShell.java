@@ -446,14 +446,12 @@ abstract class AgentManagerShell extends AgentManagerCore {
         slide.play();
     }
 
-    VBox sidebar() {
+    ScrollPane sidebar() {
         boolean collapsed = data.sidebarCollapsed;
         VBox bar = new VBox(4);
         bar.getStyleClass().add("sidebar");
         if (collapsed) bar.getStyleClass().add("collapsed");
-        bar.setPrefWidth(collapsed ? 70 : 252);
-        bar.setMinWidth(collapsed ? 70 : 230);
-        bar.setMaxWidth(collapsed ? 70 : 252);
+        bar.setMinHeight(Region.USE_PREF_SIZE);
 
         Button toggle = new Button();
         toggle.setGraphic(UiIcons.icon(collapsed ? "panel-left-open" : "panel-left-close", 18));
@@ -536,7 +534,15 @@ abstract class AgentManagerShell extends AgentManagerCore {
         }
         status.getStyleClass().add("sidebar-footer");
         bar.getChildren().add(status);
-        return bar;
+        ScrollPane scroll = new ScrollPane(bar);
+        scroll.getStyleClass().add("sidebar-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setFitToHeight(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setPrefWidth(collapsed ? 70 : 252);
+        scroll.setMinWidth(collapsed ? 70 : 230);
+        scroll.setMaxWidth(collapsed ? 70 : 252);
+        return scroll;
     }
 
     Node chatThreadList(Project project) {
@@ -606,9 +612,7 @@ abstract class AgentManagerShell extends AgentManagerCore {
         }
         ScrollPane list = new ScrollPane(entries);
         list.setFitToWidth(true);
-        long codexCount = project.chats.stream().filter(ChatThread::isCodex).count();
-        list.setPrefHeight(Math.min(300, groupCount * 37 + codexCount * 37 + project.agents.size() * 35 + 75));
-        list.setMaxHeight(260);
+        list.setMaxHeight(320);
         list.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         list.getStyleClass().add("chat-thread-scroll");
         section.getChildren().add(list);
